@@ -1,0 +1,206 @@
+import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
+
+const clean = (params = {}) => {
+  const out = {};
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== '' && v !== null) out[k] = v;
+  });
+  return out;
+};
+
+export const apiSlice = createApi({
+  reducerPath: 'api',
+  baseQuery: fetchBaseQuery({ baseUrl: '/api' }),
+  tagTypes: ['Documents', 'Document', 'Transactions', 'Review', 'Rules', 'Analytics', 'Categories'],
+  endpoints: (builder) => ({
+    getDocuments: builder.query({
+      query: () => '/documents',
+      providesTags: (result) => [
+        { type: 'Documents', id: 'LIST' },
+        ...(result || []).map((d) => ({ type: 'Document', id: d.id })),
+      ],
+    }),
+    getDocument: builder.query({
+      query: (id) => `/documents/${id}`,
+      providesTags: (_r, _e, id) => [{ type: 'Document', id }],
+    }),
+    getPreview: builder.query({
+      query: (id) => `/documents/${id}/preview`,
+      providesTags: (_r, _e, id) => [{ type: 'Document', id }, { type: 'Transactions', id: 'LIST' }],
+    }),
+    uploadDocument: builder.mutation({
+      query: ({ file, docType, accountName }) => {
+        const fd = new FormData();
+        fd.append('file', file);
+        if (docType) fd.append('doc_type', docType);
+        if (accountName) fd.append('account_name', accountName);
+        return { url: '/documents/upload', method: 'POST', body: fd };
+      },
+      invalidatesTags: [
+        { type: 'Documents', id: 'LIST' },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Review', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
+    commitDocument: builder.mutation({
+      query: (id) => ({ url: `/documents/${id}/commit`, method: 'POST' }),
+      invalidatesTags: (_r, _e, id) => [
+        { type: 'Documents', id: 'LIST' },
+        { type: 'Document', id },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
+    reprocessDocument: builder.mutation({
+      query: (id) => ({ url: `/documents/${id}/reprocess`, method: 'POST' }),
+      invalidatesTags: (_r, _e, id) => [
+        { type: 'Documents', id: 'LIST' },
+        { type: 'Document', id },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Review', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
+    deleteDocument: builder.mutation({
+      query: (id) => ({ url: `/documents/${id}`, method: 'DELETE' }),
+      invalidatesTags: [
+        { type: 'Documents', id: 'LIST' },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Review', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
+
+    getTransactions: builder.query({
+      query: (params = {}) => ({ url: '/transactions', params: clean(params) }),
+      providesTags: (result) => [
+        { type: 'Transactions', id: 'LIST' },
+        ...(result?.transactions || []).map((t) => ({ type: 'Transactions', id: t.id })),
+      ],
+    }),
+    updateTransaction: builder.mutation({
+      query: ({ id, ...patch }) => ({ url: `/transactions/${id}`, method: 'PATCH', body: patch }),
+      invalidatesTags: (_r, _e, { id }) => [
+        { type: 'Transactions', id },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Review', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
+    bulkCategorize: builder.mutation({
+      query: (body) => ({ url: '/transactions/bulk-categorize', method: 'POST', body }),
+      invalidatesTags: [
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Review', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+        { type: 'Rules', id: 'LIST' },
+      ],
+    }),
+    correctCategory: builder.mutation({
+      query: ({ id, category, learn_rule }) => ({ url: `/transactions/${id}/correct-category`, method: 'POST', body: { category, learn_rule } }),
+      invalidatesTags: (_r, _e, { id }) => [
+        { type: 'Transactions', id },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Review', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+        { type: 'Rules', id: 'LIST' },
+      ],
+    }),
+
+    getReview: builder.query({
+      query: () => '/review',
+      providesTags: [{ type: 'Review', id: 'LIST' }],
+    }),
+    acceptMatch: builder.mutation({
+      query: (id) => ({ url: `/reconciliation/${id}/accept`, method: 'POST' }),
+      invalidatesTags: [
+        { type: 'Review', id: 'LIST' },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
+    rejectMatch: builder.mutation({
+      query: (id) => ({ url: `/reconciliation/${id}/reject`, method: 'POST' }),
+      invalidatesTags: [{ type: 'Review', id: 'LIST' }],
+    }),
+    runReconciliation: builder.mutation({
+      query: () => ({ url: '/reconciliation/run', method: 'POST' }),
+      invalidatesTags: [
+        { type: 'Review', id: 'LIST' },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
+
+    getRules: builder.query({
+      query: () => '/rules',
+      providesTags: (result) => [
+        { type: 'Rules', id: 'LIST' },
+        ...(result || []).map((r) => ({ type: 'Rules', id: r.id })),
+      ],
+    }),
+    createRule: builder.mutation({
+      query: (body) => ({ url: '/rules', method: 'POST', body }),
+      invalidatesTags: [{ type: 'Rules', id: 'LIST' }],
+    }),
+    updateRule: builder.mutation({
+      query: ({ id, ...body }) => ({ url: `/rules/${id}`, method: 'PATCH', body }),
+      invalidatesTags: (_r, _e, { id }) => [{ type: 'Rules', id }, { type: 'Rules', id: 'LIST' }],
+    }),
+    deleteRule: builder.mutation({
+      query: (id) => ({ url: `/rules/${id}`, method: 'DELETE' }),
+      invalidatesTags: [{ type: 'Rules', id: 'LIST' }],
+    }),
+
+    getSummary: builder.query({
+      query: (params = {}) => ({ url: '/analytics/summary', params: clean(params) }),
+      providesTags: [{ type: 'Analytics', id: 'SUMMARY' }],
+    }),
+    getCategories: builder.query({
+      query: () => '/categories',
+      providesTags: [{ type: 'Categories', id: 'LIST' }],
+    }),
+  }),
+});
+
+export const {
+  useGetDocumentsQuery,
+  useGetDocumentQuery,
+  useGetPreviewQuery,
+  useLazyGetPreviewQuery,
+  useUploadDocumentMutation,
+  useCommitDocumentMutation,
+  useReprocessDocumentMutation,
+  useDeleteDocumentMutation,
+  useGetTransactionsQuery,
+  useLazyGetTransactionsQuery,
+  useUpdateTransactionMutation,
+  useBulkCategorizeMutation,
+  useCorrectCategoryMutation,
+  useGetReviewQuery,
+  useAcceptMatchMutation,
+  useRejectMatchMutation,
+  useRunReconciliationMutation,
+  useGetRulesQuery,
+  useCreateRuleMutation,
+  useUpdateRuleMutation,
+  useDeleteRuleMutation,
+  useGetSummaryQuery,
+  useLazyGetSummaryQuery,
+  useGetCategoriesQuery,
+} = apiSlice;
+
+export async function downloadTransactionsCsv(params = {}) {
+  const sp = new URLSearchParams();
+  Object.entries(clean(params)).forEach(([k, v]) => sp.set(k, v));
+  const res = await fetch(`/api/transactions/export?${sp.toString()}`);
+  if (!res.ok) throw new Error('Export failed');
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'smartspend-transactions.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}

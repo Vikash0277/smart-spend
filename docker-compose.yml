@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: smartspend-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: smartspend
+      POSTGRES_PASSWORD: smartspend
+      POSTGRES_DB: smartspend
+    ports:
+      - "5432:5432"
+    volumes:
+      - smartspend_pgdata:/var/lib/postgresql/data
+
+volumes:
+  smartspend_pgdata:
