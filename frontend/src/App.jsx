@@ -1,14 +1,11 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense } from 'react';
 import { NavLink, Route, Routes, Navigate } from 'react-router-dom';
 import {
   LayoutDashboard,
-  Upload,
+  UploadCloud,
   List,
   CheckSquare,
   SlidersHorizontal,
-  Wallet,
-  Menu,
-  X,
 } from 'lucide-react';
 import { useGetReviewQuery } from './features/api/apiSlice';
 
@@ -33,78 +30,59 @@ const prefetchRoute = (to) => {
 };
 
 const nav = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/upload', label: 'Upload', icon: Upload },
-  { to: '/transactions', label: 'Transactions', icon: List },
-  { to: '/review', label: 'Review Queue', icon: CheckSquare, showBadge: true },
-  { to: '/rules', label: 'Rules', icon: SlidersHorizontal },
+  { to: '/', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
+  { to: '/upload', label: 'Upload', shortLabel: 'Upload', icon: UploadCloud },
+  { to: '/review', label: 'Review queue', shortLabel: 'Review', icon: CheckSquare, showBadge: true },
+  { to: '/transactions', label: 'Transactions', shortLabel: 'Ledger', icon: List },
+  { to: '/rules', label: 'Rules', shortLabel: 'Rules', icon: SlidersHorizontal },
 ];
 
 function RouteFallback() {
   return (
-    <div className="space-y-6" aria-busy="true">
-      <div className="h-8 w-48 rounded-lg bg-slate-200/70 animate-pulse" />
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className="h-28 rounded-xl bg-white border border-[var(--border)] animate-pulse" />
+    <div className="space-y-5" aria-busy="true">
+      <div className="h-8 w-44 animate-pulse rounded-lg bg-stone-200/80" />
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="h-[118px] animate-pulse rounded-xl border border-[var(--border)] bg-white" />
         ))}
       </div>
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div className="h-80 rounded-xl bg-white border border-[var(--border)] animate-pulse" />
-        <div className="h-80 rounded-xl bg-white border border-[var(--border)] animate-pulse" />
+      <div className="grid gap-5 xl:grid-cols-2">
+        <div className="h-80 animate-pulse rounded-xl border border-[var(--border)] bg-white" />
+        <div className="h-80 animate-pulse rounded-xl border border-[var(--border)] bg-white" />
       </div>
     </div>
   );
 }
 
-function SidebarContent({ reviewCount, onNavigate }) {
+function SidebarContent({ reviewCount }) {
   return (
     <>
-      <div className="flex items-center justify-between px-2 mb-7">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-[var(--brand)] text-white flex items-center justify-center shadow-sm">
-            <Wallet size={20} />
-          </div>
-          <div>
-            <div className="font-semibold text-[16px] leading-tight tracking-tight">SmartSpend</div>
-            <div className="text-xs text-[var(--muted)]">Statement analyzer</div>
-          </div>
-        </div>
-        {onNavigate && (
-          <button
-            type="button"
-            onClick={onNavigate}
-            className="lg:hidden p-1.5 rounded-lg text-[var(--muted)] hover:bg-[var(--surface-2)]"
-            aria-label="Close navigation"
-          >
-            <X size={18} />
-          </button>
-        )}
+      <div className="px-6 pb-9 pt-7">
+        <span className="text-[20px] font-semibold tracking-[-0.025em] text-white">SmartSpend</span>
       </div>
 
-      <nav className="space-y-1 flex-1">
+      <nav className="flex-1 space-y-1 px-3" aria-label="Main navigation">
         {nav.map(({ to, label, icon: Icon, showBadge }) => (
           <NavLink
             key={to}
             to={to}
             end={to === '/'}
-            onClick={onNavigate}
             onMouseEnter={() => prefetchRoute(to)}
             onFocus={() => prefetchRoute(to)}
             className={({ isActive }) =>
-              `flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
+              `flex items-center justify-between gap-3 rounded-md px-3 py-2.5 text-[14px] transition-colors ${
                 isActive
-                  ? 'bg-[var(--brand-soft)] text-[var(--brand)] font-medium border border-[var(--brand-2)]'
-                  : 'text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] border border-transparent'
+                  ? 'bg-[var(--sidebar-active)] font-medium text-white'
+                  : 'text-[#aab1ab] hover:bg-white/5 hover:text-white'
               }`
             }
           >
             <span className="flex items-center gap-3">
-              <Icon size={18} />
+              <Icon size={17} strokeWidth={1.8} />
               {label}
             </span>
             {showBadge && reviewCount > 0 && (
-              <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-100 text-amber-800 tabular-nums">
+              <span className="min-w-[24px] rounded-full bg-[#f59e0b] px-1.5 py-0.5 text-center text-[11px] font-semibold leading-4 tabular-nums text-[#211500]">
                 {reviewCount}
               </span>
             )}
@@ -112,69 +90,86 @@ function SidebarContent({ reviewCount, onNavigate }) {
         ))}
       </nav>
 
-
+      <div className="px-6 pb-7 pt-6 text-[11px] leading-relaxed text-[#6e7770]">
+        Statement &amp; ledger analyzer
+      </div>
     </>
   );
 }
 
 export default function App() {
-  const [mobileOpen, setMobileOpen] = useState(false);
   const { data: reviewData } = useGetReviewQuery();
   const reviewCount =
-    (reviewData?.pendingTransactions?.length || 0) +
-    (reviewData?.suggestedMatches?.length || 0);
+    reviewData?.counts
+      ? (reviewData.counts.lowConfidence || 0) + (reviewData.counts.possibleMatches || 0) + (reviewData.counts.duplicates || 0)
+      : (reviewData?.pendingTransactions?.length || 0) + (reviewData?.suggestedMatches?.length || 0);
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      {/* Mobile top bar */}
-      <header className="lg:hidden sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[var(--border)] px-4 h-14 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-lg bg-[var(--brand)] text-white flex items-center justify-center">
-            <Wallet size={16} />
-          </div>
-          <span className="font-semibold text-[15px]">SmartSpend</span>
-        </div>
-        <button
-          type="button"
-          onClick={() => setMobileOpen(true)}
-          className="p-2 rounded-lg border border-[var(--border)] text-[var(--text)] hover:bg-[var(--surface-2)]"
-          aria-label="Open navigation"
-        >
-          <Menu size={18} />
-        </button>
-      </header>
+      {/* Desktop sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[228px] flex-col bg-[var(--sidebar)] lg:flex">
+        <SidebarContent reviewCount={reviewCount} />
+      </aside>
 
-      {/* Mobile drawer */}
-      {mobileOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 flex">
-          <div className="fixed inset-0 bg-slate-900/35" onClick={() => setMobileOpen(false)} />
-          <aside className="relative w-72 max-w-[85vw] bg-white h-full p-4 flex flex-col shadow-xl border-r border-[var(--border)]">
-            <SidebarContent reviewCount={reviewCount} onNavigate={() => setMobileOpen(false)} />
-          </aside>
-        </div>
-      )}
+      <div className="lg:pl-[228px]">
+        {/* Phone top bar */}
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[#26302a] bg-[var(--sidebar)] px-4 text-white lg:hidden">
+          <span className="text-[18px] font-semibold tracking-[-0.02em]">SmartSpend</span>
+          {reviewCount > 0 && (
+            <NavLink
+              to="/review"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-[#e7ece8]"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[#f59e0b]" />
+              {reviewCount} to review
+            </NavLink>
+          )}
+        </header>
 
-      <div className="flex min-h-screen">
-        {/* Desktop sticky sidebar */}
-        <aside className="hidden lg:flex w-64 shrink-0 border-r border-[var(--border)] bg-white px-4 py-5 flex-col sticky top-0 h-screen">
-          <SidebarContent reviewCount={reviewCount} />
-        </aside>
-
-        <main className="flex-1 min-w-0">
-          <div className="max-w-[1440px] mx-auto px-4 py-5 sm:px-6 md:p-8">
-            <Suspense fallback={<RouteFallback />}>
-              <Routes>
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/upload" element={<UploadPage />} />
-                <Route path="/transactions" element={<TransactionsPage />} />
-                <Route path="/review" element={<ReviewPage />} />
-                <Route path="/rules" element={<RulesPage />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </Suspense>
-          </div>
+        <main className="mx-auto w-full max-w-[1240px] px-4 pb-safe-nav pt-5 sm:px-6 sm:pt-7 lg:px-8 lg:pt-8">
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
+              <Route path="/" element={<Dashboard />} />
+              <Route path="/upload" element={<UploadPage />} />
+              <Route path="/transactions" element={<TransactionsPage />} />
+              <Route path="/review" element={<ReviewPage />} />
+              <Route path="/rules" element={<RulesPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         </main>
       </div>
+
+      {/* Phone bottom navigation */}
+      <nav
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[#2a332d] bg-[var(--sidebar)] pb-[env(safe-area-inset-bottom)] lg:hidden"
+        aria-label="Primary navigation"
+      >
+        <div className="grid grid-cols-5">
+          {nav.map(({ to, shortLabel, icon: Icon, showBadge }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={to === '/'}
+              onMouseEnter={() => prefetchRoute(to)}
+              onFocus={() => prefetchRoute(to)}
+              className={({ isActive }) =>
+                `relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-medium transition-colors ${
+                  isActive ? 'text-[#5eead4]' : 'text-[#9ca69f] hover:text-white'
+                }`
+              }
+            >
+              <Icon size={19} strokeWidth={1.9} />
+              <span className="truncate">{shortLabel}</span>
+              {showBadge && reviewCount > 0 && (
+                <span className="absolute right-[calc(50%-21px)] top-1.5 min-w-[16px] rounded-full bg-[#f59e0b] px-1 text-center text-[9px] font-bold leading-4 text-[#211500] tabular-nums">
+                  {reviewCount > 99 ? '99+' : reviewCount}
+                </span>
+              )}
+            </NavLink>
+          ))}
+        </div>
+      </nav>
     </div>
   );
 }

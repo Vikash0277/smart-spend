@@ -1,77 +1,74 @@
 import { X, AlertCircle, CheckCircle2, Info } from 'lucide-react';
-import { badgeColor } from '../utils';
+import { badgeColor, fmtStatus } from '../utils';
 
 export function PageHeader({ title, subtitle, actions, updating }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div>
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
         <div className="flex items-center gap-2.5">
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text)]">{title}</h1>
+          <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[var(--text)] sm:text-[28px]">{title}</h1>
           {updating && (
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--brand)] bg-[var(--brand-soft)] border border-[var(--brand-2)] px-2 py-0.5 rounded-full">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--brand)] bg-[var(--brand-soft)] border border-[var(--brand-2)] px-2 py-0.5 rounded-full">
               <span className="h-1.5 w-1.5 rounded-full bg-[var(--brand)] animate-pulse" />
               Updating
             </span>
           )}
         </div>
-        {subtitle && <p className="text-sm text-[var(--muted)] mt-1">{subtitle}</p>}
+        {subtitle && <p className="mt-1 text-sm text-[var(--muted)]">{subtitle}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2.5 shrink-0">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2.5 sm:shrink-0">{actions}</div>}
     </div>
   );
 }
 
 export function Card({ title, subtitle, actions, children, className = '', bodyClassName = '' }) {
   return (
-    <section className={`bg-white border border-[var(--border)] rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${className}`}>
+    <section className={`card-surface ${className}`}>
       {(title || subtitle || actions) && (
-        <div className="px-5 py-4 border-b border-[var(--border)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div>
-            {title && <h2 className="text-[15px] font-semibold text-[var(--text)]">{title}</h2>}
-            {subtitle && <p className="text-xs text-[var(--muted)] mt-0.5">{subtitle}</p>}
+        <div className="flex flex-col gap-2 border-b border-[var(--border)] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="min-w-0">
+            {title && <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">{title}</h2>}
+            {subtitle && <p className="mt-0.5 text-xs text-[var(--muted)]">{subtitle}</p>}
           </div>
-          {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+          {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
-      <div className={`p-5 ${bodyClassName}`}>{children}</div>
+      <div className={`p-4 sm:p-5 ${bodyClassName}`}>{children}</div>
     </section>
   );
 }
 
-export function StatCard({ label, value, sub, tone, icon: Icon }) {
+export function StatCard({ label, value, sub, tone, icon: Icon, className = '', featured = false }) {
   const toneMap = {
-    good: 'text-emerald-700',
-    bad: 'text-rose-600',
-    warn: 'text-amber-600',
-  };
-  const iconBgMap = {
-    good: 'bg-emerald-50 text-emerald-700 border-emerald-100',
-    bad: 'bg-rose-50 text-rose-600 border-rose-100',
-    warn: 'bg-amber-50 text-amber-600 border-amber-100',
+    good: 'text-[var(--text)]',
+    bad: 'text-[var(--text)]',
+    warn: 'text-[#b45309]',
   };
   const valueClass = toneMap[tone] || 'text-[var(--text)]';
-  const iconClass = iconBgMap[tone] || 'bg-slate-50 text-slate-600 border-slate-200';
 
   return (
-    <div className="bg-white border border-[var(--border)] rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-col justify-between">
+    <div
+      className={`card-surface flex min-h-[120px] flex-col justify-center px-5 py-4 ${
+        featured ? 'border-amber-400/80 shadow-[0_0_0_1px_rgba(245,158,11,0.08)]' : ''
+      } ${className}`}
+    >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium uppercase tracking-wider text-[var(--muted)]">{label}</span>
-        {Icon && (
-          <span className={`h-8 w-8 rounded-lg border flex items-center justify-center ${iconClass}`}>
-            <Icon size={16} />
-          </span>
-        )}
+        <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--muted)]">{label}</span>
+        {Icon && <Icon size={15} className="text-[var(--muted)]" />}
       </div>
-      <div className={`text-2xl font-semibold mt-2 tabular-nums tracking-tight ${valueClass}`}>{value}</div>
-      {sub && <div className="text-xs text-[var(--muted)] mt-1">{sub}</div>}
+      <div className={`mt-2 text-[27px] font-semibold leading-none tracking-[-0.02em] tabular-nums sm:text-[30px] ${valueClass}`}>
+        {value}
+      </div>
+      {sub && <div className={`mt-2 text-xs leading-snug ${featured ? 'text-[#9a6708]' : 'text-[var(--muted)]'}`}>{sub}</div>}
     </div>
   );
 }
 
-export function StatusBadge({ status, children }) {
+export function StatusBadge({ status, children, tone }) {
+  const key = tone || status;
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-xs font-medium capitalize ${badgeColor(status)}`}>
-      {children ?? status}
+    <span className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium leading-5 ${badgeColor(key)}`}>
+      {children ?? fmtStatus(status)}
     </span>
   );
 }
@@ -86,13 +83,13 @@ export function AlertBanner({ type = 'ok', message, onClose }) {
   const Icon = type === 'err' ? AlertCircle : type === 'info' ? Info : CheckCircle2;
 
   return (
-    <div className={`flex items-start justify-between gap-3 px-4 py-3 rounded-xl text-sm border ${styles[type] || styles.info}`}>
+    <div className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${styles[type] || styles.info}`}>
       <div className="flex items-start gap-2.5">
-        <Icon size={17} className="shrink-0 mt-0.5" />
+        <Icon size={17} className="mt-0.5 shrink-0" />
         <span>{message}</span>
       </div>
       {onClose && (
-        <button type="button" onClick={onClose} className="opacity-60 hover:opacity-100 p-0.5" aria-label="Dismiss message">
+        <button type="button" onClick={onClose} className="p-0.5 opacity-60 hover:opacity-100" aria-label="Dismiss message">
           <X size={15} />
         </button>
       )}
@@ -103,7 +100,7 @@ export function AlertBanner({ type = 'ok', message, onClose }) {
 export function Field({ label, children, className = '' }) {
   return (
     <label className={`block ${className}`}>
-      <div className="text-xs font-medium text-[var(--muted)] mb-1.5">{label}</div>
+      <div className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.05em] text-[var(--muted)]">{label}</div>
       {children}
     </label>
   );
@@ -111,15 +108,32 @@ export function Field({ label, children, className = '' }) {
 
 export function EmptyState({ icon: Icon, title, description, action }) {
   return (
-    <div className="py-10 px-4 flex flex-col items-center justify-center text-center">
+    <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
       {Icon && (
-        <div className="h-11 w-11 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mb-3">
+        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-stone-100 text-stone-400">
           <Icon size={20} />
         </div>
       )}
       <p className="text-sm font-medium text-[var(--text)]">{title}</p>
-      {description && <p className="text-xs text-[var(--muted)] mt-1 max-w-sm">{description}</p>}
+      {description && <p className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--muted)]">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+export function BarRow({ label, amount, max, sub }) {
+  const pct = max > 0 ? Math.max(2, Math.round((Number(amount || 0) / max) * 100)) : 0;
+  return (
+    <div className="space-y-1.5 sm:grid sm:grid-cols-[minmax(110px,150px)_1fr_auto] sm:items-center sm:gap-3 sm:space-y-0">
+      <div className="flex min-w-0 items-baseline justify-between gap-2 sm:block">
+        <span className="truncate text-[13px] font-medium text-[var(--text)]" title={label}>{label}</span>
+        <span className="shrink-0 text-[13px] font-semibold tabular-nums text-[var(--text)] sm:hidden">{amount}</span>
+        {sub && <span className="block truncate text-[11px] text-[var(--muted)]">{sub}</span>}
+      </div>
+      <div className="bar-track">
+        <div className="bar-fill" style={{ width: `${pct}%` }} />
+      </div>
+      <span className="hidden min-w-[88px] text-right text-[13px] font-semibold tabular-nums text-[var(--text)] sm:block">{amount}</span>
     </div>
   );
 }

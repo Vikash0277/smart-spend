@@ -44,13 +44,13 @@ export async function normalizeAndStore(documentId: string) {
       INSERT INTO transactions (
         id, document_id, raw_extraction_id, transaction_date, original_date_text, description, merchant_normalized,
         amount, currency, transaction_type, category, payment_method, account_name_masked, reference_number,
-        source_row_ref, confidence_score, review_status, is_excluded_from_spend, exclude_reason, linked_transaction_id,
-        notes, content_hash, created_at, updated_at
+        source_row_ref, confidence_score, categorization_reason, review_status, is_excluded_from_spend, exclude_reason,
+        linked_transaction_id, notes, content_hash, created_at, updated_at
       ) VALUES (
         @id, @document_id, @raw_extraction_id, @transaction_date, @original_date_text, @description, @merchant_normalized,
         @amount, @currency, @transaction_type, @category, @payment_method, @account_name_masked, @reference_number,
-        @source_row_ref, @confidence_score, @review_status, @is_excluded_from_spend, @exclude_reason, @linked_transaction_id,
-        @notes, @content_hash, NOW(), NOW()
+        @source_row_ref, @confidence_score, @categorization_reason, @review_status, @is_excluded_from_spend, @exclude_reason,
+        @linked_transaction_id, @notes, @content_hash, NOW(), NOW()
       ) ON CONFLICT (document_id, content_hash) DO NOTHING
     `);
     for (const raw of raws) {
@@ -115,6 +115,7 @@ export async function normalizeAndStore(documentId: string) {
         reference_number: reference,
         source_row_ref: sourceRowRef,
         confidence_score: round2(confidence),
+        categorization_reason: cat.reason,
         review_status: review,
         is_excluded_from_spend: false,
         exclude_reason: null,

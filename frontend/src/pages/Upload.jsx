@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   UploadCloud,
   FileSpreadsheet,
@@ -14,31 +14,74 @@ import {
   useGetPreviewQuery,
   useUploadDocumentMutation,
   useCommitDocumentMutation,
+  useBulkCommitDocumentsMutation,
   useReprocessDocumentMutation,
   useDeleteDocumentMutation,
 } from '../features/api/apiSlice';
-import { fmtMoney, short, getErrorMessage } from '../utils';
+import { fmtMoney, fmtDocType, fmtShortDate, short, getErrorMessage } from '../utils';
 import { PageHeader, Card, StatusBadge, AlertBanner, Field, EmptyState } from '../components/ui';
+
+function docIssues(doc) {
+  if (doc.status === 'failed' && doc.error) return short(doc.error, 72);
+  if (doc.error) return short(doc.error, 72);
+  const warnings = Number(doc.warnings_count || 0);
+  if (warnings > 0) return `${warnings} warning${warnings === 1 ? '' : 's'}`;
+  return 'None';
+}
+
+function sourceLabel(raw, tx) {
+  const rowIndex = raw?.row_index ?? tx?.row_index;
+  const page = raw?.page_or_sheet;
+  if (page && /^\d+$/.test(String(page))) return `p.${page} · row ${rowIndex ?? '—'}`;
+  if (page) return `${page} · row ${rowIndex ?? '—'}`;
+  return rowIndex !== undefined && rowIndex !== null ? `row ${rowIndex}` : '—';
+}
+
+function validationFor(raw, tx) {
+  if (!tx) {
+    if ((raw?.parse_warnings || []).length > 0) return { label: 'Needs attention', tone: 'warning' };
+    return { label: 'Skipped, not a transaction', tone: 'neutral' };
+  }
+  const description = `${tx.description || ''} ${tx.category || ''}`;
+  if (/credit card payment|card bill/i.test(description)) {
+    return { label: 'Likely card bill payment', tone: 'info' };
+  }
+  if (tx.linked_transaction_id && tx.transaction_type === 'transfer') {
+    return { label: 'Transfer pair', tone: 'info' };
+  }
+  if (tx.transaction_type === 'refund') return { label: 'Refund / reversal', tone: 'info' };
+  const warnings = raw?.parse_warnings || [];
+  if (warnings.length > 0) return { label: `${warnings.length} warning${warnings.length === 1 ? '' : 's'}`, tone: 'warning' };
+  if (tx.notes) return { label: short(tx.notes, 38), tone: 'warning' };
+  if (Number(tx.confidence_score || 0) < 0.5) return { label: 'Low confidence', tone: 'warning' };
+  return { label: 'Valid', tone: 'valid' };
+}
 
 export default function UploadPage() {
   const { data: docs = [], isLoading, isFetching, refetch } = useGetDocumentsQuery();
   const [uploadDocument, { isLoading: uploading }] = useUploadDocumentMutation();
   const [commitDocument] = useCommitDocumentMutation();
+  const [bulkCommit, { isLoading: committingAll }] = useBulkCommitDocumentsMutation();
   const [reprocessDocument] = useReprocessDocumentMutation();
   const [deleteDocument] = useDeleteDocumentMutation();
 
+  const fileInputRef = useRef(null);
   const [files, setFiles] = useState([]);
   const [dragActive, setDragActive] = useState(false);
   const [docType, setDocType] = useState('unknown');
   const [accountName, setAccountName] = useState('');
   const [msg, setMsg] = useState(null);
   const [previewId, setPreviewId] = useState(null);
-  const [previewTab, setPreviewTab] = useState('normalized');
+  const [expandedRow, setExpandedRow] = useState(null);
+  const [recentUploads, setRecentUploads] = useState([]);
 
   const activePreviewId = previewId ?? docs[0]?.id ?? null;
   const previewState = useGetPreviewQuery(activePreviewId, { skip: !activePreviewId });
   const preview = previewState.data;
   const loadingPreview = previewState.isFetching;
+
+  const readyDocs = docs.filter((d) => d.status === 'parsed');
+  const activeDoc = docs.find((d) => d.id === activePreviewId);
 
   const addFiles = (fileList) => {
     const incoming = Array.from(fileList || []);
@@ -57,8 +100,13 @@ export default function UploadPage() {
     setFiles((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const onUpload = async (e) => {
+  const handleDrop = (e) => {
     e.preventDefault();
+    setDragActive(false);
+    if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+  };
+
+  const onUpload = async () => {
     if (files.length === 0) return;
     setMsg(null);
     let totalInserted = 0;
@@ -73,6 +121,15 @@ export default function UploadPage() {
         const res = await uploadDocument({ file: f, docType, accountName }).unwrap();
         if (res.duplicateUpload) {
           duplicates++;
+          setRecentUploads((prev) => [
+            {
+              key: `${f.name}-${Date.now()}-${Math.random()}`,
+              name: f.name,
+              status: 'duplicate',
+              message: 'Identical to an existing file (hash match). Skipped.',
+            },
+            ...prev,
+          ]);
         } else {
           totalInserted += res.normalization?.inserted ?? 0;
           totalSkipped += res.normalization?.skipped ?? 0;
@@ -80,14 +137,21 @@ export default function UploadPage() {
         }
         if (res.document?.id) lastDocId = res.document.id;
       } catch (err) {
-        errors.push(`${f.name}: ${getErrorMessage(err)}`);
+        const text = getErrorMessage(err);
+        errors.push(`${f.name}: ${text}`);
+        setRecentUploads((prev) => [
+          {
+            key: `${f.name}-${Date.now()}-${Math.random()}`,
+            name: f.name,
+            status: 'failed',
+            message: text,
+          },
+          ...prev,
+        ]);
       }
     }
 
-    if (lastDocId) {
-      setPreviewId(lastDocId);
-      setPreviewTab('normalized');
-    }
+    if (lastDocId) setPreviewId(lastDocId);
 
     if (errors.length > 0) {
       setMsg({ type: 'err', text: `Some files failed: ${errors.join(' | ')}` });
@@ -103,24 +167,31 @@ export default function UploadPage() {
     setFiles([]);
     setAccountName('');
     setDocType('unknown');
-    e.target.reset();
-  };
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setDragActive(false);
-    if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const openPreview = (id) => {
     setPreviewId(id);
-    setPreviewTab('normalized');
+    setExpandedRow(null);
   };
 
   const commit = async (id) => {
     try {
       await commitDocument(id).unwrap();
-      setMsg({ type: 'ok', text: 'Document committed to ledger. Pending items remain in Review Queue.' });
+      setMsg({ type: 'ok', text: 'Document committed. Pending items remain in the review queue.' });
+    } catch (e) {
+      setMsg({ type: 'err', text: getErrorMessage(e) });
+    }
+  };
+
+  const commitAll = async () => {
+    if (readyDocs.length === 0) return;
+    try {
+      const res = await bulkCommit({ ids: readyDocs.map((d) => d.id) }).unwrap();
+      setMsg({
+        type: 'ok',
+        text: `${res.committed} file${res.committed === 1 ? '' : 's'} committed to the ledger${res.failed?.length ? `; ${res.failed.length} failed` : ''}.`,
+      });
     } catch (e) {
       setMsg({ type: 'err', text: getErrorMessage(e) });
     }
@@ -147,301 +218,431 @@ export default function UploadPage() {
     }
   };
 
+  const mergedRows = useMemo(() => {
+    if (!preview) return [];
+    const transactions = preview.transactions || [];
+    const txByRaw = new Map(
+      transactions.filter((t) => t.raw_extraction_id).map((t) => [t.raw_extraction_id, t]),
+    );
+    const txByRow = new Map(
+      transactions.filter((t) => t.row_index !== undefined && t.row_index !== null).map((t) => [String(t.row_index), t]),
+    );
+    const seen = new Set();
+    const rows = (preview.rawExtractions || []).map((raw) => {
+      const tx = txByRaw.get(raw.id) || txByRow.get(String(raw.row_index));
+      if (tx) seen.add(tx.id);
+      return { key: `raw-${raw.id}`, raw, tx };
+    });
+    transactions.forEach((tx) => {
+      if (!seen.has(tx.id)) rows.push({ key: `tx-${tx.id}`, raw: null, tx });
+    });
+    return rows.sort((a, b) => {
+      const ai = Number(a.raw?.row_index ?? a.tx?.row_index ?? 0);
+      const bi = Number(b.raw?.row_index ?? b.tx?.row_index ?? 0);
+      return ai - bi;
+    });
+  }, [preview]);
+
+  const renderActions = (doc) => (
+    <div className="flex flex-nowrap items-center justify-end gap-1 whitespace-nowrap">
+      <button onClick={(e) => { e.stopPropagation(); openPreview(doc.id); }} className="btn-quiet" title="Preview rows">
+        <Eye size={13} /> Preview
+      </button>
+      {doc.status === 'parsed' && (
+        <button onClick={(e) => { e.stopPropagation(); commit(doc.id); }} className="btn-quiet text-[var(--brand)]" title="Commit to ledger">
+          <Check size={13} /> Commit
+        </button>
+      )}
+      <button onClick={(e) => { e.stopPropagation(); reprocess(doc.id); }} className="btn-quiet" title="Reprocess">
+        <RefreshCw size={13} />
+      </button>
+      <button onClick={(e) => { e.stopPropagation(); remove(doc.id); }} className="btn-quiet hover:!text-rose-700" title="Delete document">
+        <Trash2 size={13} />
+      </button>
+    </div>
+  );
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="Upload statements"
-        subtitle="Ingest CSV, Excel (XLS/XLSX), or PDF statements. Files are fingerprinted (SHA-256) for idempotent uploads."
         updating={isFetching && !isLoading}
+        actions={
+          <button
+            onClick={commitAll}
+            disabled={committingAll || readyDocs.length === 0}
+            className="btn-primary w-full sm:w-auto"
+          >
+            <Check size={15} />
+            {committingAll ? 'Committing…' : `Commit ${readyDocs.length} ready file${readyDocs.length === 1 ? '' : 's'} to review`}
+          </button>
+        }
       />
 
       <AlertBanner type={msg?.type} message={msg?.text} onClose={() => setMsg(null)} />
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <Card title="New upload" subtitle="Supported: .csv, .xlsx, .xls, .pdf">
-          <form onSubmit={onUpload} className="space-y-4">
-            <label
-              onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={handleDrop}
-              className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center cursor-pointer transition-colors ${
-                dragActive
-                  ? 'border-[var(--brand)] bg-[var(--brand-soft)]'
-                  : 'border-[var(--border)] bg-slate-50/60 hover:bg-slate-50'
-              }`}
-            >
-              <UploadCloud size={26} className="text-[var(--brand)] mb-2" />
-              <div className="text-sm font-medium text-[var(--text)]">
-                {files.length > 0
-                  ? `${files.length} file(s) selected`
-                  : 'Drop statements here or click to browse'}
-              </div>
-              <div className="text-xs text-[var(--muted)] mt-1">
-                Select one or multiple files · Max 15 MB each
-              </div>
-              <input
-                type="file"
-                multiple
-                accept=".csv,.xlsx,.xls,.pdf"
-                onChange={(e) => addFiles(e.target.files)}
-                className="sr-only"
-              />
-            </label>
-
-            {files.length > 0 && (
-              <ul className="space-y-1.5 max-h-36 overflow-auto border border-[var(--border)] rounded-lg p-2 bg-slate-50/50">
-                {files.map((f, idx) => (
-                  <li key={`${f.name}-${f.size}`} className="flex items-center justify-between gap-2 text-xs px-2 py-1 rounded bg-white border border-[var(--border)]">
-                    <span className="truncate font-medium text-[var(--text)]" title={f.name}>{f.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeSelectedFile(idx)}
-                      className="text-[var(--muted)] hover:text-rose-600 shrink-0"
-                      aria-label={`Remove ${f.name}`}
-                    >
-                      <X size={13} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <Field label="Document type (optional override)">
-              <select value={docType} onChange={(e) => setDocType(e.target.value)} className="inp w-full">
-                <option value="unknown">Auto-detect</option>
-                <option value="bank_statement">Bank statement</option>
-                <option value="credit_card_statement">Credit card statement</option>
-                <option value="payment_export">Payment export</option>
-              </select>
-            </Field>
-
-            <Field label="Account / card name (optional, will be masked)">
-              <input
-                value={accountName}
-                onChange={(e) => setAccountName(e.target.value)}
-                placeholder="e.g. HDFC Savings XXXX1234"
-                className="inp w-full"
-              />
-            </Field>
-
-            <button disabled={uploading || files.length === 0} className="btn-primary w-full">
-              {uploading ? 'Uploading & parsing…' : `Upload & parse${files.length > 1 ? ` (${files.length} files)` : ''}`}
-            </button>
-          </form>
-        </Card>
-
-        <Card
-          title="Uploaded documents"
-          subtitle={`${docs.length} statement(s) in workspace`}
-          className="xl:col-span-2"
-          bodyClassName="p-0"
-          actions={
-            <button onClick={() => refetch()} className="btn-secondary h-8 px-3 text-xs">
-              <RefreshCw size={13} /> Refresh
-            </button>
-          }
-        >
-          <div className="overflow-auto">
-            <table className="text-sm">
-              <thead className="bg-slate-50/80">
-                <tr className="text-left text-xs uppercase tracking-wider text-[var(--muted)] border-b border-[var(--border)]">
-                  <th className="py-3 px-5">File</th>
-                  <th className="py-3 px-3">Type</th>
-                  <th className="py-3 px-3">Status</th>
-                  <th className="py-3 px-3 text-right">Rows</th>
-                  <th className="py-3 px-3 text-right">Pending</th>
-                  <th className="py-3 px-5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {docs.map((d) => (
-                  <tr
-                    key={d.id}
-                    className={`border-b border-[var(--border)] last:border-0 align-top transition-colors ${
-                      activePreviewId === d.id ? 'bg-[var(--brand-soft)]/50' : 'hover:bg-slate-50/60'
-                    }`}
-                  >
-                    <td className="py-3 px-5">
-                      <div className="font-medium text-[var(--text)]">{d.original_name}</div>
-                      <div className="text-[11px] text-[var(--muted)] mono mt-0.5">{d.sha256?.slice(0, 12)}…</div>
-                      {d.error && <div className="text-xs text-amber-700 mt-1">{short(d.error, 120)}</div>}
-                    </td>
-                    <td className="py-3 px-3 text-xs text-[var(--muted)]">{d.doc_type}</td>
-                    <td className="py-3 px-3"><StatusBadge status={d.status} /></td>
-                    <td className="py-3 px-3 text-right tabular-nums">{d.transaction_count ?? d.row_count}</td>
-                    <td className="py-3 px-3 text-right tabular-nums">{d.pending_count ?? 0}</td>
-                    <td className="py-3 px-5">
-                      <div className="flex items-center justify-end gap-2 whitespace-nowrap text-xs font-medium">
-                        <button onClick={() => openPreview(d.id)} className="inline-flex items-center gap-1 text-[var(--brand)] hover:underline">
-                          <Eye size={13} /> Preview
-                        </button>
-                        <button onClick={() => commit(d.id)} className="inline-flex items-center gap-1 text-emerald-700 hover:underline">
-                          <Check size={13} /> Commit
-                        </button>
-                        <button onClick={() => reprocess(d.id)} className="inline-flex items-center gap-1 text-[var(--muted)] hover:text-[var(--text)] hover:underline">
-                          <RefreshCw size={12} /> Reprocess
-                        </button>
-                        <button onClick={() => remove(d.id)} className="inline-flex items-center gap-1 text-rose-600 hover:underline">
-                          <Trash2 size={12} /> Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {!isLoading && docs.length === 0 && (
-                  <tr>
-                    <td colSpan={6}>
-                      <EmptyState
-                        icon={FileSpreadsheet}
-                        title="No documents uploaded yet"
-                        description="Upload a CSV, Excel, or PDF statement on the left to begin extracting transactions."
-                      />
-                    </td>
-                  </tr>
-                )}
-                {isLoading && (
-                  <tr>
-                    <td colSpan={6} className="py-10 text-center text-[var(--muted)]">Loading documents…</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+      <div
+        onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={handleDrop}
+        className={`rounded-xl border-2 border-dashed p-4 transition-colors sm:p-5 ${
+          dragActive ? 'border-[var(--brand)] bg-[var(--brand-soft)]' : 'border-[#cfc9bc] bg-[#f9f8f4]'
+        }`}
+      >
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div className="min-w-0">
+            <div className="text-[17px] font-semibold text-[var(--text)]">Drop CSV, XLS/XLSX or PDF files here</div>
+            <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted)]">
+              Multiple files allowed. Originals are kept and every row stays traceable to its file and page.
+            </div>
           </div>
-        </Card>
-      </div>
+          <div className="flex w-full flex-col gap-2 sm:flex-row md:w-auto">
+            <select value={docType} onChange={(e) => setDocType(e.target.value)} className="inp w-full sm:w-auto" aria-label="Document type">
+              <option value="unknown">Type: auto-detect</option>
+              <option value="bank_statement">Bank statement</option>
+              <option value="credit_card_statement">Credit card statement</option>
+              <option value="payment_export">Payment export</option>
+            </select>
+            <button type="button" onClick={() => fileInputRef.current?.click()} className="btn-secondary w-full sm:w-auto">
+              Browse files
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".csv,.xlsx,.xls,.pdf"
+              onChange={(e) => addFiles(e.target.files)}
+              className="sr-only"
+            />
+          </div>
+        </div>
 
-      {/* Preview Section */}
-      <Card
-        title="Extracted transaction preview"
-        subtitle={
-          preview?.document
-            ? `${preview.document.original_name} · ${preview.transactions?.length || 0} normalized / ${preview.rawExtractions?.length || 0} raw rows`
-            : 'Inspect normalized rows and raw parser extractions before committing.'
-        }
-        actions={
-          preview && (
-            <div className="inline-flex rounded-lg border border-[var(--border)] p-0.5 bg-slate-50 text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => setPreviewTab('normalized')}
-                className={`px-3 py-1.5 rounded-md transition-colors ${
-                  previewTab === 'normalized' ? 'bg-white text-[var(--text)] shadow-xs' : 'text-[var(--muted)]'
-                }`}
-              >
-                Normalized ({preview.transactions?.length || 0})
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewTab('raw')}
-                className={`px-3 py-1.5 rounded-md transition-colors ${
-                  previewTab === 'raw' ? 'bg-white text-[var(--text)] shadow-xs' : 'text-[var(--muted)]'
-                }`}
-              >
-                Raw extractions ({preview.rawExtractions?.length || 0})
+        {files.length > 0 && (
+          <div className="mt-4 space-y-3 border-t border-[#ddd7ca] pt-4">
+            <ul className="flex flex-wrap gap-2">
+              {files.map((f, idx) => (
+                <li key={`${f.name}-${f.size}`} className="flex max-w-full items-center gap-2 rounded-lg border border-[var(--border)] bg-white px-3 py-1.5 text-xs">
+                  <FileSpreadsheet size={13} className="shrink-0 text-[var(--brand)]" />
+                  <span className="truncate font-medium" title={f.name}>{f.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeSelectedFile(idx)}
+                    className="shrink-0 text-[var(--muted)] hover:text-rose-600"
+                    aria-label={`Remove ${f.name}`}
+                  >
+                    <X size={13} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <Field label="Account / card label (optional)" className="w-full sm:max-w-sm">
+                <input
+                  value={accountName}
+                  onChange={(e) => setAccountName(e.target.value)}
+                  placeholder="e.g. HDFC Savings XXXX1234"
+                  className="inp w-full"
+                />
+              </Field>
+              <button onClick={onUpload} disabled={uploading} className="btn-primary">
+                <UploadCloud size={15} />
+                {uploading ? 'Uploading & parsing…' : `Upload & parse ${files.length} file${files.length === 1 ? '' : 's'}`}
               </button>
             </div>
-          )
+          </div>
+        )}
+      </div>
+
+      <Card
+        title="Files"
+        actions={
+          <button onClick={() => refetch()} className="btn-secondary h-9 px-3 text-xs">
+            <RefreshCw size={13} /> Refresh
+          </button>
         }
+        bodyClassName="p-0"
       >
-        {loadingPreview && <div className="text-[var(--muted)] text-sm py-6 text-center">Loading preview…</div>}
+        {/* Desktop file table */}
+        <div className="hidden overflow-x-auto md:block">
+          <table className="min-w-[900px] text-sm">
+            <thead className="table-head">
+              <tr>
+                <th className="px-5 py-3 text-left font-medium">File</th>
+                <th className="px-3 py-3 text-left font-medium">Detected type</th>
+                <th className="px-3 py-3 text-left font-medium">Parser</th>
+                <th className="px-3 py-3 text-left font-medium">Status</th>
+                <th className="px-3 py-3 text-right font-medium">Rows</th>
+                <th className="px-3 py-3 text-left font-medium">Issues</th>
+                <th className="w-[190px] px-3 py-3 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recentUploads.map((row) => (
+                <tr key={row.key} className="table-row">
+                  <td className="px-5 py-3">
+                    <div className="font-medium text-[13px] text-[var(--text)]">{row.name}</div>
+                    <div className="text-[11px] text-[var(--muted)]">{row.message}</div>
+                  </td>
+                  <td className="px-3 py-3 text-xs text-[var(--muted)]">—</td>
+                  <td className="px-3 py-3 mono text-[var(--muted)]">—</td>
+                  <td className="px-3 py-3">
+                    <StatusBadge status={row.status} tone={row.status === 'failed' ? 'failed' : 'neutral'}>
+                      {row.status === 'duplicate' ? 'Duplicate file' : 'Failed'}
+                    </StatusBadge>
+                  </td>
+                  <td className="px-3 py-3 text-right text-xs text-[var(--muted)]">—</td>
+                  <td className="max-w-[220px] px-3 py-3 text-xs text-[var(--muted)]">{row.message}</td>
+                  <td className="px-5 py-3" />
+                </tr>
+              ))}
+              {docs.map((d) => (
+                <tr
+                  key={d.id}
+                  onClick={() => openPreview(d.id)}
+                  className={`table-row cursor-pointer align-top ${activePreviewId === d.id ? 'bg-[var(--brand-soft)]/60' : ''}`}
+                >
+                  <td className="px-5 py-3">
+                    <div className="max-w-[280px] truncate font-medium text-[13px] text-[var(--text)]" title={d.original_name}>{d.original_name}</div>
+                    <div className="mono mt-0.5 text-[11px] text-[var(--muted)]">{d.sha256?.slice(0, 12)}…</div>
+                  </td>
+                  <td className="px-3 py-3 text-xs text-[var(--muted)]">{fmtDocType(d.doc_type)}</td>
+                  <td className="px-3 py-3 mono text-[11px] text-[var(--muted)]">{d.parser || '—'}</td>
+                  <td className="px-3 py-3">
+                    <StatusBadge status={d.status} />
+                  </td>
+                  <td className="px-3 py-3 text-right text-xs tabular-nums text-[var(--muted)]">
+                    {d.transaction_count ?? d.row_count ?? 0}
+                  </td>
+                  <td className={`max-w-[220px] px-3 py-3 text-xs ${docIssues(d) === 'None' ? 'text-[var(--muted)]' : 'text-amber-700'}`}>
+                    {docIssues(d)}
+                  </td>
+                  <td className="w-[190px] px-3 py-3 text-right">{renderActions(d)}</td>
+                </tr>
+              ))}
+              {!isLoading && docs.length === 0 && recentUploads.length === 0 && (
+                <tr>
+                  <td colSpan={7}>
+                    <EmptyState
+                      icon={FileSpreadsheet}
+                      title="No documents uploaded yet"
+                      description="Drop a CSV, Excel, or PDF statement above to begin extracting transactions."
+                    />
+                  </td>
+                </tr>
+              )}
+              {isLoading && (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-sm text-[var(--muted)]">Loading documents…</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Phone file cards */}
+        <div className="divide-y divide-[var(--border)] md:hidden">
+          {recentUploads.map((row) => (
+            <div key={row.key} className="space-y-2 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-[13px] font-medium">{row.name}</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--muted)]">{row.message}</div>
+                </div>
+                <StatusBadge status={row.status} tone={row.status === 'failed' ? 'failed' : 'neutral'}>
+                  {row.status === 'duplicate' ? 'Duplicate file' : 'Failed'}
+                </StatusBadge>
+              </div>
+            </div>
+          ))}
+          {docs.map((d) => (
+            <div
+              key={d.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => openPreview(d.id)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') openPreview(d.id); }}
+              className={`block w-full space-y-2 p-4 text-left ${activePreviewId === d.id ? 'bg-[var(--brand-soft)]/60' : ''}`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate text-[13px] font-medium" title={d.original_name}>{d.original_name}</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--muted)]">{fmtDocType(d.doc_type)} · {d.parser || 'parser pending'}</div>
+                </div>
+                <StatusBadge status={d.status} />
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px] text-[var(--muted)]">
+                <div>Rows: <span className="font-medium text-[var(--text)]">{d.transaction_count ?? d.row_count ?? 0}</span></div>
+                <div className={docIssues(d) === 'None' ? '' : 'text-amber-700'}>Issues: {docIssues(d)}</div>
+              </div>
+              <div className="pt-1">{renderActions(d)}</div>
+            </div>
+          ))}
+          {!isLoading && docs.length === 0 && recentUploads.length === 0 && (
+            <EmptyState
+              icon={FileSpreadsheet}
+              title="No documents uploaded yet"
+              description="Drop a CSV, Excel, or PDF statement above to begin extracting transactions."
+            />
+          )}
+          {isLoading && <div className="py-10 text-center text-sm text-[var(--muted)]">Loading documents…</div>}
+        </div>
+      </Card>
+
+      <Card
+        title={preview?.document ? `Preview: ${preview.document.original_name}` : 'Preview'}
+        subtitle={preview?.document ? 'Nothing is saved to the ledger until you commit.' : 'Select a file above to inspect its extracted rows.'}
+        actions={
+          activeDoc?.status === 'parsed' ? (
+            <button onClick={() => commit(activeDoc.id)} className="btn-secondary h-9 px-3 text-xs">
+              <Check size={13} /> Commit this file
+            </button>
+          ) : null
+        }
+        bodyClassName="p-0"
+      >
+        {loadingPreview && <div className="py-8 text-center text-sm text-[var(--muted)]">Loading preview…</div>}
         {!loadingPreview && !preview && (
           <EmptyState
             icon={Eye}
             title="No document selected"
-            description="Click Preview on any uploaded document above to inspect its normalized and raw rows."
+            description="Choose any uploaded document to inspect its normalized and raw rows."
           />
         )}
         {!loadingPreview && preview && (
-          <div className="space-y-4">
-            {preview.transactions.length === 0 && (preview.rawExtractions?.length || 0) > 0 && (
-              <div className="flex items-start gap-2.5 p-3.5 rounded-xl text-sm border bg-amber-50 text-amber-800 border-amber-200">
-                <AlertTriangle size={17} className="shrink-0 mt-0.5" />
-                <span>
-                  Rows were extracted from the file, but none could be normalized into transactions. Switch to{' '}
-                  <span className="font-semibold">Raw extractions</span> to inspect parse warnings, then click{' '}
-                  <span className="font-semibold">Reprocess</span>.
-                </span>
+          <div>
+            {mergedRows.length === 0 && (
+              <div className="flex items-start gap-2.5 border-b border-[var(--border)] bg-amber-50 p-4 text-sm text-amber-800">
+                <AlertTriangle size={17} className="mt-0.5 shrink-0" />
+                <span>Rows were extracted from this file, but none could be normalized into transactions. Reprocess the file after reviewing the parser output.</span>
               </div>
             )}
 
-            {previewTab === 'normalized' ? (
-              <div className="overflow-auto max-h-[480px] border border-[var(--border)] rounded-xl">
-                <table className="text-xs">
-                  <thead className="sticky top-0 bg-slate-50 border-b border-[var(--border)]">
-                    <tr className="text-left text-[var(--muted)] uppercase tracking-wider">
-                      <th className="py-2.5 px-3">Row</th>
-                      <th className="py-2.5 px-3">Date</th>
-                      <th className="py-2.5 px-3">Orig. Date</th>
-                      <th className="py-2.5 px-3">Description</th>
-                      <th className="py-2.5 px-3 text-right">Amount</th>
-                      <th className="py-2.5 px-3">Type</th>
-                      <th className="py-2.5 px-3">Category</th>
-                      <th className="py-2.5 px-3">Conf.</th>
-                      <th className="py-2.5 px-3">Review</th>
-                      <th className="py-2.5 px-3">Flags</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {preview.transactions.map((t) => (
-                      <tr key={t.id} className="border-b border-[var(--border)] last:border-0 hover:bg-slate-50/60">
-                        <td className="py-2.5 px-3 mono text-[var(--muted)]">{t.row_index}</td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">{t.transaction_date || '—'}</td>
-                        <td className="py-2.5 px-3 whitespace-nowrap text-[var(--muted)]">{t.original_date_text || '—'}</td>
-                        <td className="py-2.5 px-3 min-w-[260px]">
-                          <div className="font-medium text-[var(--text)]">{short(t.description, 80)}</div>
-                          <div className="text-[var(--muted)]">{short(t.source_row_ref, 50)}</div>
-                        </td>
-                        <td className={`py-2.5 px-3 text-right whitespace-nowrap font-semibold tabular-nums ${t.amount < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                          {fmtMoney(t.amount, t.currency)}
-                        </td>
-                        <td className="py-2.5 px-3">{t.transaction_type}</td>
-                        <td className="py-2.5 px-3">{t.category || '—'}</td>
-                        <td className="py-2.5 px-3 tabular-nums">{Math.round((t.confidence_score || 0) * 100)}%</td>
-                        <td className="py-2.5 px-3"><StatusBadge status={t.review_status} /></td>
-                        <td className="py-2.5 px-3 text-[var(--muted)]">
-                          {t.is_excluded_from_spend ? 'excluded' : ''} {t.notes ? 'warn' : ''}
-                        </td>
-                      </tr>
-                    ))}
-                    {preview.transactions.length === 0 && (
-                      <tr>
-                        <td colSpan={10} className="py-8 text-center text-[var(--muted)]">No normalized transactions.</td>
-                      </tr>
+            {/* Desktop preview table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="min-w-[940px] text-xs">
+                <thead className="table-head">
+                  <tr>
+                    <th className="px-5 py-3 text-left font-medium">Source</th>
+                    <th className="px-3 py-3 text-left font-medium">Original date</th>
+                    <th className="px-3 py-3 text-left font-medium">Description</th>
+                    <th className="px-3 py-3 text-right font-medium">Withdrawal</th>
+                    <th className="px-3 py-3 text-right font-medium">Deposit</th>
+                    <th className="px-3 py-3 text-right font-medium">Normalized</th>
+                    <th className="px-5 py-3 text-left font-medium">Validation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {mergedRows.map(({ key, raw, tx }) => {
+                    const validation = validationFor(raw, tx);
+                    const expanded = expandedRow === key;
+                    return (
+                      <PreviewRow
+                        key={key}
+                        raw={raw}
+                        tx={tx}
+                        validation={validation}
+                        expanded={expanded}
+                        onToggle={() => raw && setExpandedRow(expanded ? null : key)}
+                      />
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Phone preview cards */}
+            <div className="divide-y divide-[var(--border)] md:hidden">
+              {mergedRows.map(({ key, raw, tx }) => {
+                const validation = validationFor(raw, tx);
+                const expanded = expandedRow === key;
+                return (
+                  <div key={key} className="space-y-2 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="mono text-[11px] text-[var(--muted)]">{sourceLabel(raw, tx)}</span>
+                      <StatusBadge status={validation.tone} tone={validation.tone}>{validation.label}</StatusBadge>
+                    </div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium">{raw?.description || tx?.description || '—'}</div>
+                        <div className="mt-0.5 text-[11px] text-[var(--muted)]">{fmtShortDate(raw?.original_date_text || tx?.transaction_date)}</div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        {tx ? (
+                          <div className={`text-[13px] font-semibold tabular-nums ${tx.amount < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                            {fmtMoney(tx.amount, tx.currency)}
+                          </div>
+                        ) : (
+                          <div className="text-[12px] text-[var(--muted)]">—</div>
+                        )}
+                        <div className="text-[11px] text-[var(--muted)]">{tx?.category || 'Unclassified'}</div>
+                      </div>
+                    </div>
+                    {raw && (
+                      <button type="button" onClick={() => setExpandedRow(expanded ? null : key)} className="btn-quiet px-0">
+                        {expanded ? 'Hide parser details' : 'Show parser details'}
+                      </button>
                     )}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="overflow-auto max-h-[480px] border border-[var(--border)] rounded-xl">
-                <table className="text-xs">
-                  <thead className="sticky top-0 bg-slate-50 border-b border-[var(--border)]">
-                    <tr className="text-left text-[var(--muted)] uppercase tracking-wider">
-                      <th className="py-2.5 px-3">Row</th>
-                      <th className="py-2.5 px-3">Original date</th>
-                      <th className="py-2.5 px-3">Original amount</th>
-                      <th className="py-2.5 px-3">Description</th>
-                      <th className="py-2.5 px-3">Reference</th>
-                      <th className="py-2.5 px-3">Warnings</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(preview.rawExtractions || []).map((r) => (
-                      <tr key={r.id} className="border-b border-[var(--border)] last:border-0 align-top hover:bg-slate-50/60">
-                        <td className="py-2.5 px-3 mono text-[var(--muted)]">{r.row_index}</td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">{r.original_date_text || '—'}</td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">{r.original_amount_text || '—'}</td>
-                        <td className="py-2.5 px-3 min-w-[260px]">{short(r.description || '—', 100)}</td>
-                        <td className="py-2.5 px-3 whitespace-nowrap text-[var(--muted)]">{r.reference_number || '—'}</td>
-                        <td className="py-2.5 px-3 text-amber-700 min-w-[220px]">{(r.parse_warnings || []).join('; ') || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    {expanded && raw && <RawDetails raw={raw} />}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </Card>
+    </div>
+  );
+}
+
+function PreviewRow({ raw, tx, validation, expanded, onToggle }) {
+  return (
+    <>
+      <tr className={`table-row align-top ${raw ? 'cursor-pointer' : ''}`} onClick={onToggle}>
+        <td className="whitespace-nowrap px-5 py-3 mono text-[11px] text-[var(--muted)]">{sourceLabel(raw, tx)}</td>
+        <td className="whitespace-nowrap px-3 py-3 text-[12px]">{fmtShortDate(raw?.original_date_text || tx?.transaction_date)}</td>
+        <td className="min-w-[260px] px-3 py-3">
+          <div className="font-medium text-[12.5px] text-[var(--text)]">{raw?.description || tx?.description || '—'}</div>
+          {(raw?.reference_number || tx?.source_row_ref) && (
+            <div className="mt-0.5 text-[11px] text-[var(--muted)]">{short(raw?.reference_number || tx?.source_row_ref, 60)}</div>
+          )}
+        </td>
+        <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-[12px] text-rose-600">
+          {tx && tx.amount < 0 ? fmtMoney(Math.abs(tx.amount), tx.currency) : ''}
+        </td>
+        <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-[12px] text-emerald-700">
+          {tx && tx.amount > 0 ? fmtMoney(tx.amount, tx.currency) : ''}
+        </td>
+        <td className={`whitespace-nowrap px-3 py-3 text-right text-[12px] font-medium tabular-nums ${!tx ? 'text-[var(--muted)]' : tx.amount < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+          {tx ? fmtMoney(tx.amount, tx.currency) : '—'}
+        </td>
+        <td className="px-5 py-3">
+          <StatusBadge status={validation.tone} tone={validation.tone}>{validation.label}</StatusBadge>
+        </td>
+      </tr>
+      {expanded && raw && (
+        <tr className="bg-[#fbfaf7]">
+          <td colSpan={7} className="px-5 py-3">
+            <RawDetails raw={raw} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function RawDetails({ raw }) {
+  return (
+    <div className="space-y-2 rounded-lg border border-[var(--border)] bg-white p-3 text-[11px] text-[var(--muted)]">
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        <span>Reference: <span className="font-medium text-[var(--text)]">{raw.reference_number || '—'}</span></span>
+        <span>Original amount: <span className="font-medium text-[var(--text)]">{raw.original_amount_text || '—'}</span></span>
+        <span>Warnings: <span className={raw.parse_warnings?.length ? 'font-medium text-amber-700' : 'font-medium text-[var(--text)]'}>{raw.parse_warnings?.join('; ') || 'None'}</span></span>
+      </div>
+      {raw.raw_payload && (
+        <pre className="scroll-thin max-h-40 overflow-auto rounded bg-[#f4f2ec] p-2 text-[10px] leading-relaxed text-[#4d554f]">
+          {JSON.stringify(raw.raw_payload, null, 2)}
+        </pre>
+      )}
     </div>
   );
 }

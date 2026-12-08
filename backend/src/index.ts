@@ -3,6 +3,7 @@ import cors from 'cors';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import ExcelJS from 'exceljs';
 import { initDb, db } from './db';
 import { seedDefaultRules, listRules, learnRuleFromCorrection, DEFAULT_CATEGORIES } from './categorization';
 import { handleUpload, commitDocument, getDocumentWithRows, getUploadDir, processDocument } from './services';
@@ -81,7 +82,8 @@ app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'smartspend-
 app.get('/api/documents', async (_req, res) => {
   const docs = await db.prepare(`SELECT d.*,
     (SELECT COUNT(*) FROM transactions t WHERE t.document_id=d.id) as transaction_count,
-    (SELECT COUNT(*) FROM transactions t WHERE t.document_id=d.id AND t.review_status='pending') as pending_count
+    (SELECT COUNT(*) FROM transactions t WHERE t.document_id=d.id AND t.review_status='pending') as pending_count,
+    (SELECT COUNT(*) FROM raw_extractions r WHERE r.document_id=d.id AND jsonb_array_length(r.parse_warnings) > 0) as warnings_count
     FROM documents d ORDER BY d.created_at DESC`).all();
   res.json(docs);
 });
@@ -164,6 +166,25 @@ app.post('/api/documents/:id/commit', async (req, res) => {
   }
 });
 
+app.post('/api/documents/commit', async (req, res) => {
+  const ids: string[] = Array.isArray(req.body?.ids)
+    ? req.body.ids.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+  if (ids.length === 0) return res.status(400).json({ error: 'ids[] required' });
+  const committed: string[] = [];
+  const failed: Array<{ id: string; error: string }> = [];
+  for (const id of ids) {
+    try {
+      await commitDocument(id);
+      committed.push(id);
+    } catch (e: any) {
+      failed.push({ id, error: e.message || 'Commit failed' });
+    }
+  }
+  logger.info('bulk document commit', { requested: ids.length, committed: committed.length, failed: failed.length });
+  res.json({ ok: true, committed: committed.length, ids: committed, failed });
+});
+
 app.delete('/api/documents/:id', async (req, res) => {
   const doc = await db.prepare('SELECT * FROM documents WHERE id=?').get(req.params.id) as any;
   if (!doc) return res.status(404).json({ error: 'Not found' });
@@ -231,6 +252,29 @@ app.get('/api/transactions/export', async (req, res) => {
   `).all(...params) as any[];
 
   const header = ['transaction_date','original_date_text','description','merchant_normalized','amount','currency','transaction_type','category','payment_method','account_name_masked','reference_number','source_row_ref','review_status','is_excluded_from_spend','exclude_reason','confidence_score','source_document'];
+  if (String((req.query as any).format || '').toLowerCase() === 'xlsx') {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'SmartSpend';
+    const sheet = workbook.addWorksheet('Transactions', { views: [{ state: 'frozen', ySplit: 1 }] });
+    const widths: Record<string, number> = {
+      transaction_date: 15, original_date_text: 16, description: 48, merchant_normalized: 24, amount: 14,
+      currency: 9, transaction_type: 14, category: 22, payment_method: 17, account_name_masked: 24,
+      reference_number: 20, source_row_ref: 22, review_status: 14, is_excluded_from_spend: 18,
+      exclude_reason: 40, confidence_score: 13, source_document: 30,
+    };
+    sheet.columns = header.map((key) => ({ header: key, key, width: widths[key] || 18 }));
+    sheet.addRows(rows);
+    sheet.getRow(1).font = { bold: true };
+    sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE9F3EF' } };
+    sheet.autoFilter = { from: 'A1', to: `${String.fromCharCode(64 + header.length)}1` };
+    sheet.getColumn('amount').numFmt = '#,##0.00';
+    sheet.getColumn('confidence_score').numFmt = '0%';
+    const buffer = await workbook.xlsx.writeBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="smartspend-transactions.xlsx"');
+    res.send(Buffer.from(buffer as ArrayBuffer));
+    return;
+  }
   const esc = (v: any) => {
     const s = v === null || v === undefined ? '' : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -295,13 +339,18 @@ app.post('/api/transactions/:id/correct-category', async (req, res) => {
 
 // --- Review / reconciliation
 app.get('/api/review', async (_req, res) => {
-  const [pendingTx, matches] = await Promise.all([
+  const [pendingTx, matches, counts] = await Promise.all([
     db.prepare(`SELECT t.*, d.original_name as source_document_name, d.doc_type
       FROM transactions t JOIN documents d ON d.id=t.document_id
-      WHERE t.review_status='pending' ORDER BY t.created_at DESC`).all(),
+      WHERE t.review_status='pending'
+      ORDER BY COALESCE(t.confidence_score, 0) ASC, t.created_at DESC`).all(),
     db.prepare(`SELECT m.*,
-        a.description as a_description, a.amount as a_amount, a.transaction_date as a_date, a.source_row_ref as a_source, a.category as a_category, da.original_name as a_doc,
-        b.description as b_description, b.amount as b_amount, b.transaction_date as b_date, b.source_row_ref as b_source, b.category as b_category, db.original_name as b_doc
+        a.description as a_description, a.amount as a_amount, a.transaction_date as a_date, a.source_row_ref as a_source,
+        a.category as a_category, a.account_name_masked as a_account, a.payment_method as a_payment_method,
+        da.original_name as a_doc, da.doc_type as a_doc_type,
+        b.description as b_description, b.amount as b_amount, b.transaction_date as b_date, b.source_row_ref as b_source,
+        b.category as b_category, b.account_name_masked as b_account, b.payment_method as b_payment_method,
+        db.original_name as b_doc, db.doc_type as b_doc_type
       FROM reconciliation_matches m
       JOIN transactions a ON a.id=m.transaction_id_a
       JOIN transactions b ON b.id=m.transaction_id_b
@@ -309,8 +358,22 @@ app.get('/api/review', async (_req, res) => {
       JOIN documents db ON db.id=b.document_id
       WHERE m.status='suggested'
       ORDER BY m.score DESC, m.created_at DESC`).all(),
+    db.prepare(`SELECT
+        COUNT(*)::int as total,
+        COUNT(*) FILTER (WHERE match_type = 'duplicate')::int as duplicates
+      FROM reconciliation_matches WHERE status='suggested'`).get(),
   ]);
-  res.json({ pendingTransactions: pendingTx, suggestedMatches: matches });
+  const total = Number((counts as any)?.total || 0);
+  const duplicates = Number((counts as any)?.duplicates || 0);
+  res.json({
+    pendingTransactions: pendingTx,
+    suggestedMatches: matches,
+    counts: {
+      lowConfidence: (pendingTx as any[]).length,
+      possibleMatches: total - duplicates,
+      duplicates,
+    },
+  });
 });
 
 app.post('/api/reconciliation/:id/accept', async (req, res) => {
@@ -331,8 +394,17 @@ app.post('/api/reconciliation/:id/accept', async (req, res) => {
       await tx.prepare(`UPDATE transactions SET is_excluded_from_spend = true, exclude_reason=?, transaction_type='transfer', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(reason, m.transaction_id_b, m.transaction_id_a);
       await tx.prepare(`UPDATE transactions SET is_excluded_from_spend = true, exclude_reason=?, transaction_type='transfer', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(reason, m.transaction_id_a, m.transaction_id_b);
     } else if (m.match_type === 'refund') {
-      await tx.prepare(`UPDATE transactions SET transaction_type='refund', category='Refunds', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(m.transaction_id_b, m.transaction_id_a);
-      await tx.prepare(`UPDATE transactions SET review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(m.transaction_id_a, m.transaction_id_b);
+      const [a, b] = await Promise.all([
+        tx.prepare('SELECT * FROM transactions WHERE id=?').get(m.transaction_id_a),
+        tx.prepare('SELECT * FROM transactions WHERE id=?').get(m.transaction_id_b),
+      ]) as any[];
+      // The positive side is the refund; the negative side is the original purchase.
+      const refund = (a.amount > 0 ? a : b.amount > 0 ? b : null);
+      const purchase = (refund?.id === a.id ? b : a);
+      if (refund) {
+        await tx.prepare(`UPDATE transactions SET transaction_type='refund', category='Refunds', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(purchase.id, refund.id);
+      }
+      await tx.prepare(`UPDATE transactions SET review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(refund?.id || null, purchase.id);
     }
   });
   res.json({ ok: true });
@@ -341,7 +413,36 @@ app.post('/api/reconciliation/:id/accept', async (req, res) => {
 app.post('/api/reconciliation/:id/reject', async (req, res) => {
   const m = await db.prepare('SELECT * FROM reconciliation_matches WHERE id=?').get(req.params.id) as any;
   if (!m) return res.status(404).json({ error: 'Not found' });
-  await db.prepare(`UPDATE reconciliation_matches SET status='rejected' WHERE id=?`).run(req.params.id);
+  await db.transaction(async (tx) => {
+    await tx.prepare(`UPDATE reconciliation_matches SET status='rejected' WHERE id=?`).run(req.params.id);
+    if (m.match_type === 'cc_bill_payment' || m.match_type === 'internal_transfer') {
+      // Rejecting the link means the user does not consider these a transfer pair.
+      // Put both rows back in the queue instead of silently excluding real spend.
+      await tx.prepare(`UPDATE transactions SET is_excluded_from_spend=false, exclude_reason=NULL,
+        linked_transaction_id=NULL, updated_at=NOW() WHERE id IN (?, ?)`).run(m.transaction_id_a, m.transaction_id_b);
+    } else if (m.match_type === 'refund') {
+      await tx.prepare(`UPDATE transactions SET linked_transaction_id=NULL, updated_at=NOW() WHERE id IN (?, ?)`).run(m.transaction_id_a, m.transaction_id_b);
+    }
+  });
+  res.json({ ok: true });
+});
+
+app.post('/api/reconciliation/:id/keep-income', async (req, res) => {
+  const m = await db.prepare('SELECT * FROM reconciliation_matches WHERE id=?').get(req.params.id) as any;
+  if (!m) return res.status(404).json({ error: 'Not found' });
+  if (m.match_type !== 'refund') return res.status(400).json({ error: 'Only refund matches can be kept as income' });
+  await db.transaction(async (tx) => {
+    await tx.prepare(`UPDATE reconciliation_matches SET status='rejected' WHERE id=?`).run(req.params.id);
+    const rows = await Promise.all([
+      tx.prepare('SELECT * FROM transactions WHERE id=?').get(m.transaction_id_a),
+      tx.prepare('SELECT * FROM transactions WHERE id=?').get(m.transaction_id_b),
+    ]) as any[];
+    const credit = rows.find((r) => r && r.amount > 0);
+    if (credit) {
+      await tx.prepare(`UPDATE transactions SET transaction_type='credit', category='Income', review_status='approved',
+        is_excluded_from_spend=false, exclude_reason=NULL, linked_transaction_id=NULL, updated_at=NOW() WHERE id=?`).run(credit.id);
+    }
+  });
   res.json({ ok: true });
 });
 

@@ -1,78 +1,106 @@
-import { lazy, Suspense, useState } from 'react';
-import { Link } from 'react-router-dom';
-import {
-  TrendingUp,
-  TrendingDown,
-  Scale,
-  Receipt,
-  Clock,
-  SlidersHorizontal,
-  RotateCcw,
-} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import { useGetSummaryQuery } from '../features/api/apiSlice';
-import { fmtMoney, getErrorMessage } from '../utils';
-import { PageHeader, Card, StatCard, Field, AlertBanner } from '../components/ui';
+import {
+  fmtMoneyRound,
+  fmtCompactAmount,
+  fmtMonthLabel,
+  datePresetRange,
+  DATE_PRESETS,
+  getErrorMessage,
+} from '../utils';
+import { PageHeader, Card, StatCard, BarRow, AlertBanner, EmptyState, Field } from '../components/ui';
 
-// Recharts is large. Keep it out of the initial dashboard route chunk so the
-// KPI cards and filters render before the chart library finishes loading.
-// Start the chart download immediately so it loads in parallel with the API.
-const dashboardCharts = import('../components/DashboardCharts');
-dashboardCharts.catch(() => {});
-const DashboardCharts = lazy(() => dashboardCharts);
+const EMPTY_FILTERS = { date_from: '', date_to: '', account: '', payment_method: '', category: '' };
 
-function ChartsFallback() {
+function DashboardSkeleton() {
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-      {Array.from({ length: 2 }).map((_, i) => (
-        <div key={i} className="h-[22rem] rounded-xl bg-white border border-[var(--border)] animate-pulse" />
-      ))}
+    <div className="space-y-5">
+      <div className="h-9 w-48 animate-pulse rounded-lg bg-stone-200/80" />
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="h-[120px] animate-pulse rounded-xl border border-[var(--border)] bg-white" />
+        ))}
+      </div>
+      <div className="grid gap-5 xl:grid-cols-2">
+        <div className="h-80 animate-pulse rounded-xl border border-[var(--border)] bg-white" />
+        <div className="h-80 animate-pulse rounded-xl border border-[var(--border)] bg-white" />
+      </div>
     </div>
   );
 }
 
-const EMPTY_FILTERS = { date_from: '', date_to: '', account: '', payment_method: '', category: '' };
-
 export default function Dashboard() {
+  const [preset, setPreset] = useState('all');
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [applied, setApplied] = useState(EMPTY_FILTERS);
   const { data, isLoading, isFetching, error, refetch } = useGetSummaryQuery(applied);
 
-  const onApply = (e) => {
+  const hasActiveFilters = Object.values(applied).some(Boolean);
+
+  const applyPreset = (value) => {
+    setPreset(value);
+    if (value === 'custom') return;
+    const range = datePresetRange(value);
+    const next = { ...filters, ...range };
+    setFilters(next);
+    setApplied(next);
+  };
+
+  const applyFilter = (key, value) => {
+    const next = { ...filters, [key]: value };
+    setFilters(next);
+    setApplied(next);
+  };
+
+  const applyCustom = (e) => {
     e.preventDefault();
     setApplied(filters);
   };
-  const onReset = () => {
+
+  const reset = () => {
+    setPreset('all');
     setFilters(EMPTY_FILTERS);
     setApplied(EMPTY_FILTERS);
   };
 
-  const hasActiveFilters = Object.values(applied).some(Boolean);
+  const chartData = useMemo(() => {
+    if (!data) return null;
+    const spentCategories = (data.byCategory || [])
+      .filter((r) => Number(r.spent) > 0)
+      .slice(0, 8);
+    const months = data.byMonth || [];
+    const maxMonth = Math.max(0, ...months.map((m) => Number(m.expenses) || 0));
 
-  if (isLoading) {
-    return (
-      <div className="space-y-6">
-        <PageHeader title="Dashboard" subtitle="Loading consolidated ledger analytics…" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-28 rounded-xl bg-white border border-[var(--border)] animate-pulse" />
-          ))}
-        </div>
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          <div className="h-80 rounded-xl bg-white border border-[var(--border)] animate-pulse" />
-          <div className="h-80 rounded-xl bg-white border border-[var(--border)] animate-pulse" />
-        </div>
-      </div>
-    );
-  }
+    const accountMap = new Map();
+    (data.byAccount || []).forEach((row) => {
+      const key = row.account || 'Unknown';
+      const current = accountMap.get(key) || { account: key, spent: 0, inflow: 0 };
+      current.spent += Number(row.spent) || 0;
+      current.inflow += Number(row.inflow) || 0;
+      accountMap.set(key, current);
+    });
+    const accounts = [...accountMap.values()].sort((a, b) => b.spent - a.spent).slice(0, 6);
+    const merchants = (data.byMerchant || []).filter((m) => Number(m.spent) > 0).slice(0, 6);
+
+    return {
+      spentCategories,
+      months,
+      maxMonth,
+      accounts,
+      maxAccount: Math.max(0, ...accounts.map((a) => a.spent)),
+      merchants,
+      maxMerchant: Math.max(0, ...merchants.map((m) => Number(m.spent) || 0)),
+    };
+  }, [data]);
+
+  if (isLoading) return <DashboardSkeleton />;
 
   if (error) {
     return (
       <div className="space-y-4">
         <PageHeader title="Dashboard" />
-        <AlertBanner
-          type="err"
-          message={getErrorMessage(error, 'Failed to load dashboard summary')}
-        />
+        <AlertBanner type="err" message={getErrorMessage(error, 'Failed to load dashboard summary')} />
         <button onClick={refetch} className="btn-secondary">
           <RotateCcw size={15} /> Retry
         </button>
@@ -80,201 +108,179 @@ export default function Dashboard() {
     );
   }
 
-  if (!data) return null;
+  if (!data || !chartData) return null;
 
-  const { totals, pending, byCategory, byMonth, byAccount, byMerchant, filters: filterOpts } = data;
-  const spentCategories = byCategory.filter((c) => c.spent > 0);
+  const { totals, pending, filters: filterOpts } = data;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="Dashboard"
-        subtitle="Consolidated view of approved, non-excluded transactions across all statements."
         updating={isFetching}
         actions={
-          pending.count > 0 && (
-            <Link to="/review" className="btn-secondary text-amber-700 border-amber-200 bg-amber-50 hover:bg-amber-100">
-              <Clock size={15} />
-              Review {pending.count} pending
-            </Link>
-          )
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+            <select
+              value={preset}
+              onChange={(e) => applyPreset(e.target.value)}
+              className="inp inp-sm col-span-2 w-full sm:col-span-1 sm:w-auto"
+              aria-label="Date range"
+            >
+              {DATE_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+            <select
+              value={filters.account}
+              onChange={(e) => applyFilter('account', e.target.value)}
+              className="inp inp-sm w-full sm:w-auto"
+              aria-label="Account"
+            >
+              <option value="">All accounts</option>
+              {(filterOpts?.accounts || []).map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+            <select
+              value={filters.payment_method}
+              onChange={(e) => applyFilter('payment_method', e.target.value)}
+              className="inp inp-sm w-full sm:w-auto"
+              aria-label="Payment method"
+            >
+              <option value="">All methods</option>
+              {(filterOpts?.paymentMethods || []).map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+            <select
+              value={filters.category}
+              onChange={(e) => applyFilter('category', e.target.value)}
+              className="inp inp-sm w-full sm:w-auto"
+              aria-label="Category"
+            >
+              <option value="">All categories</option>
+              {(filterOpts?.categories || []).map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+            {hasActiveFilters && (
+              <button type="button" onClick={reset} className="btn-quiet col-span-2 sm:col-span-1">
+                Reset
+              </button>
+            )}
+          </div>
         }
       />
 
-      {/* Filter Bar */}
-      <form
-        onSubmit={onApply}
-        className="bg-white border border-[var(--border)] rounded-xl p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
-      >
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--muted)] mb-3">
-          <SlidersHorizontal size={13} />
-          Filters
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+      {preset === 'custom' && (
+        <form onSubmit={applyCustom} className="card-surface flex flex-wrap items-end gap-3 p-4">
           <Field label="From">
-            <input
-              type="date"
-              value={filters.date_from}
-              onChange={(e) => setFilters((f) => ({ ...f, date_from: e.target.value }))}
-              className="inp w-full"
-            />
+            <input type="date" value={filters.date_from} onChange={(e) => setFilters((f) => ({ ...f, date_from: e.target.value }))} className="inp w-full" />
           </Field>
           <Field label="To">
-            <input
-              type="date"
-              value={filters.date_to}
-              onChange={(e) => setFilters((f) => ({ ...f, date_to: e.target.value }))}
-              className="inp w-full"
-            />
+            <input type="date" value={filters.date_to} onChange={(e) => setFilters((f) => ({ ...f, date_to: e.target.value }))} className="inp w-full" />
           </Field>
-          <Field label="Account">
-            <select
-              value={filters.account}
-              onChange={(e) => setFilters((f) => ({ ...f, account: e.target.value }))}
-              className="inp w-full"
-            >
-              <option value="">All accounts</option>
-              {filterOpts.accounts.map((a) => (
-                <option key={a} value={a}>{a}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Payment method">
-            <select
-              value={filters.payment_method}
-              onChange={(e) => setFilters((f) => ({ ...f, payment_method: e.target.value }))}
-              className="inp w-full"
-            >
-              <option value="">All methods</option>
-              {filterOpts.paymentMethods.map((a) => (
-                <option key={a} value={a}>{a}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Category">
-            <select
-              value={filters.category}
-              onChange={(e) => setFilters((f) => ({ ...f, category: e.target.value }))}
-              className="inp w-full"
-            >
-              <option value="">All categories</option>
-              {filterOpts.categories.map((a) => (
-                <option key={a} value={a}>{a}</option>
-              ))}
-            </select>
-          </Field>
-          <div className="flex gap-2">
-            <button type="submit" className="btn-primary flex-1">Apply</button>
-            {hasActiveFilters && (
-              <button type="button" onClick={onReset} className="btn-secondary">Reset</button>
-            )}
-          </div>
-        </div>
-      </form>
+          <button type="submit" className="btn-primary">Apply range</button>
+          <button type="button" onClick={reset} className="btn-secondary">Clear</button>
+        </form>
+      )}
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
           label="Total income"
-          value={fmtMoney(totals.total_income)}
-          tone="good"
-          sub="Approved, non-excluded inflows"
-          icon={TrendingUp}
+          value={fmtMoneyRound(totals.total_income)}
+          sub="Approved credits, excl. transfers and refunds"
         />
         <StatCard
           label="Total expenses"
-          value={fmtMoney(totals.total_expenses)}
-          tone="bad"
-          sub="Approved, non-excluded outflows"
-          icon={TrendingDown}
+          value={fmtMoneyRound(totals.total_expenses)}
+          sub="Approved debits, excl. transfers and card bills"
         />
         <StatCard
-          label="Net cashflow"
-          value={fmtMoney(totals.net)}
-          tone={totals.net >= 0 ? 'good' : 'bad'}
-          sub="Income minus expenses"
-          icon={Scale}
-        />
-        <StatCard
-          label="Transactions"
-          value={totals.transaction_count}
-          sub="Counted in totals"
-          icon={Receipt}
+          label="Net savings"
+          value={fmtMoneyRound(totals.net)}
+          sub={`${Number(totals.transaction_count || 0).toLocaleString('en-IN')} approved transactions`}
         />
         <StatCard
           label="Awaiting review"
           value={pending.count}
-          sub={`${fmtMoney(pending.value)} by value`}
+          sub={`${fmtMoneyRound(pending.value)} not included in any total yet`}
           tone={pending.count > 0 ? 'warn' : undefined}
-          icon={Clock}
+          featured={pending.count > 0}
         />
       </div>
 
-      {/* Charts */}
-      <Suspense fallback={<ChartsFallback />}>
-        <DashboardCharts byMonth={byMonth} spentCategories={spentCategories} />
-      </Suspense>
-
-      {/* Breakdown Tables */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <Card title="By account / payment method" subtitle="Where money moved" bodyClassName="p-0">
-          <div className="overflow-auto">
-            <table className="text-sm">
-              <thead className="bg-slate-50/80">
-                <tr className="text-left text-xs uppercase tracking-wider text-[var(--muted)] border-b border-[var(--border)]">
-                  <th className="py-3 px-5">Account</th>
-                  <th className="py-3 px-3">Method</th>
-                  <th className="py-3 px-3 text-right">Spent</th>
-                  <th className="py-3 px-3 text-right">Inflow</th>
-                  <th className="py-3 px-5 text-right">Txns</th>
-                </tr>
-              </thead>
-              <tbody>
-                {byAccount.map((r, i) => (
-                  <tr key={i} className="border-b border-[var(--border)] last:border-0 hover:bg-slate-50/60">
-                    <td className="py-3 px-5 font-medium">{r.account}</td>
-                    <td className="py-3 px-3 text-[var(--muted)]">{r.payment_method}</td>
-                    <td className="py-3 px-3 text-right tabular-nums text-rose-600">{fmtMoney(r.spent)}</td>
-                    <td className="py-3 px-3 text-right tabular-nums text-emerald-700">{fmtMoney(r.inflow)}</td>
-                    <td className="py-3 px-5 text-right tabular-nums text-[var(--muted)]">{r.count}</td>
-                  </tr>
-                ))}
-                {byAccount.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-[var(--muted)]">No account data</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+      <div className="grid gap-5 xl:grid-cols-2">
+        <Card title="Spend by category">
+          {chartData.spentCategories.length === 0 ? (
+            <EmptyState title="No spend yet" description="Approve parsed transactions to see category totals." />
+          ) : (
+            <div className="space-y-3.5">
+              {chartData.spentCategories.map((row) => (
+                <BarRow
+                  key={row.category}
+                  label={row.category}
+                  amount={fmtMoneyRound(row.spent)}
+                  max={Math.max(...chartData.spentCategories.map((r) => Number(r.spent) || 0))}
+                />
+              ))}
+            </div>
+          )}
         </Card>
 
-        <Card title="Top merchants" subtitle="Highest spend by normalized merchant" bodyClassName="p-0">
-          <div className="overflow-auto">
-            <table className="text-sm">
-              <thead className="bg-slate-50/80">
-                <tr className="text-left text-xs uppercase tracking-wider text-[var(--muted)] border-b border-[var(--border)]">
-                  <th className="py-3 px-5">Merchant</th>
-                  <th className="py-3 px-3 text-right">Spent</th>
-                  <th className="py-3 px-5 text-right">Txns</th>
-                </tr>
-              </thead>
-              <tbody>
-                {byMerchant.map((r, i) => (
-                  <tr key={i} className="border-b border-[var(--border)] last:border-0 hover:bg-slate-50/60">
-                    <td className="py-3 px-5 font-medium">{r.merchant}</td>
-                    <td className="py-3 px-3 text-right tabular-nums text-rose-600">{fmtMoney(r.spent)}</td>
-                    <td className="py-3 px-5 text-right tabular-nums text-[var(--muted)]">{r.count}</td>
-                  </tr>
-                ))}
-                {byMerchant.length === 0 && (
-                  <tr>
-                    <td colSpan={3} className="py-8 text-center text-[var(--muted)]">No merchant data</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+        <Card title="Monthly expenditure">
+          {chartData.months.length === 0 ? (
+            <EmptyState title="No monthly trend" description="Upload and approve statements to visualize cashflow." />
+          ) : (
+            <div className="scroll-thin overflow-x-auto pb-1">
+              <div className="flex min-w-[420px] items-end gap-4 px-1 pt-7">
+                {chartData.months.map((month) => {
+                  const value = Number(month.expenses) || 0;
+                  const height = chartData.maxMonth > 0 ? Math.max(6, Math.round((value / chartData.maxMonth) * 132)) : 6;
+                  return (
+                    <div key={month.month} className="flex min-w-[42px] flex-1 flex-col items-center gap-2">
+                      <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                        {fmtCompactAmount(value)}
+                      </span>
+                      <div
+                        className="w-full max-w-[54px] rounded-t-[4px] bg-[var(--brand)]"
+                        style={{ height: `${height}px` }}
+                        title={`${fmtMonthLabel(month.month)} · ${fmtMoneyRound(value)}`}
+                      />
+                      <span className="text-[11px] text-[var(--muted)]">{fmtMonthLabel(month.month)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </Card>
+      </div>
+
+      <div className="grid gap-5 xl:grid-cols-2">
+        <Card title="By account and payment method">
+          {chartData.accounts.length === 0 ? (
+            <EmptyState title="No account data" description="Account names appear once statements are parsed." />
+          ) : (
+            <div className="space-y-3.5">
+              {chartData.accounts.map((row) => (
+                <BarRow
+                  key={row.account}
+                  label={row.account}
+                  amount={fmtMoneyRound(row.spent)}
+                  max={chartData.maxAccount}
+                />
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card title="Top merchants">
+          {chartData.merchants.length === 0 ? (
+            <EmptyState title="No merchant data" description="Merchant totals appear after categorization." />
+          ) : (
+            <div className="space-y-3.5">
+              {chartData.merchants.map((row) => (
+                <BarRow
+                  key={row.merchant}
+                  label={row.merchant}
+                  amount={fmtMoneyRound(row.spent)}
+                  max={chartData.maxMerchant}
+                />
+              ))}
+            </div>
+          )}
         </Card>
       </div>
     </div>

@@ -208,6 +208,9 @@ export async function initDb() {
     -- Storage migration for databases created before Cloudinary support.
     ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_provider TEXT NOT NULL DEFAULT 'local';
     ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_key TEXT;
+
+    -- Explanation shown in the review queue for low-confidence categorizations.
+    ALTER TABLE transactions ADD COLUMN IF NOT EXISTS categorization_reason TEXT;
   `);
 }
 

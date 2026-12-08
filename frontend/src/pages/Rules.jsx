@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Trash2, Info, SlidersHorizontal } from 'lucide-react';
+import { Plus, Trash2, SlidersHorizontal } from 'lucide-react';
 import {
   useGetRulesQuery,
   useGetCategoriesQuery,
@@ -8,7 +8,7 @@ import {
   useDeleteRuleMutation,
 } from '../features/api/apiSlice';
 import { getErrorMessage } from '../utils';
-import { PageHeader, Card, AlertBanner, Field, EmptyState } from '../components/ui';
+import { PageHeader, Card, AlertBanner, Field, EmptyState, StatusBadge } from '../components/ui';
 
 export default function RulesPage() {
   const { data: rules = [], isLoading, isFetching } = useGetRulesQuery();
@@ -30,9 +30,9 @@ export default function RulesPage() {
     }
   };
 
-  const toggle = async (r) => {
+  const toggle = async (rule) => {
     try {
-      await updateRule({ id: r.id, enabled: !r.enabled }).unwrap();
+      await updateRule({ id: rule.id, enabled: !rule.enabled }).unwrap();
     } catch (e) {
       setMsg({ type: 'err', text: getErrorMessage(e) });
     }
@@ -48,17 +48,16 @@ export default function RulesPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="Categorization rules"
-        subtitle="Deterministic regex rules that auto-categorize transactions. Rules learned from corrections can be toggled or removed here."
         updating={isFetching && !isLoading}
       />
 
       <AlertBanner type={msg?.type} message={msg?.text} onClose={() => setMsg(null)} />
 
       <Card title="Create rule" subtitle="Lower priority numbers run first (e.g. 80 runs before 100).">
-        <form onSubmit={add} className="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+        <form onSubmit={add} className="grid grid-cols-1 gap-3 md:grid-cols-6 md:items-end">
           <Field label="Pattern (regex, case-insensitive)" className="md:col-span-2">
             <input
               className="inp w-full mono"
@@ -70,9 +69,9 @@ export default function RulesPage() {
           </Field>
           <Field label="Match field">
             <select className="inp w-full" value={form.match_field} onChange={(e) => setForm((f) => ({ ...f, match_field: e.target.value }))}>
-              <option value="any">any</option>
-              <option value="description">description</option>
-              <option value="merchant">merchant</option>
+              <option value="any">Any</option>
+              <option value="description">Description</option>
+              <option value="merchant">Merchant</option>
             </select>
           </Field>
           <Field label="Category">
@@ -95,55 +94,48 @@ export default function RulesPage() {
         </form>
       </Card>
 
-      <Card title={`Active & disabled rules (${rules.length})`} bodyClassName="p-0">
-        <div className="overflow-auto">
-          <table className="text-sm min-w-[900px]">
-            <thead className="bg-slate-50/80 border-b border-[var(--border)]">
-              <tr className="text-left text-xs uppercase tracking-wider text-[var(--muted)]">
-                <th className="py-3 px-5">Pattern</th>
-                <th className="py-3 px-3">Field</th>
-                <th className="py-3 px-3">Category</th>
-                <th className="py-3 px-3">Priority</th>
-                <th className="py-3 px-3">Source</th>
-                <th className="py-3 px-3">Status</th>
-                <th className="py-3 px-5 text-right">Actions</th>
+      <Card title={`Active and disabled rules (${rules.length})`} bodyClassName="p-0">
+        <div className="hidden overflow-x-auto md:block">
+          <table className="min-w-[820px] text-sm">
+            <thead className="table-head">
+              <tr>
+                <th className="px-5 py-3 text-left font-medium">Pattern</th>
+                <th className="px-3 py-3 text-left font-medium">Field</th>
+                <th className="px-3 py-3 text-left font-medium">Category</th>
+                <th className="px-3 py-3 text-left font-medium">Priority</th>
+                <th className="px-3 py-3 text-left font-medium">Source</th>
+                <th className="px-3 py-3 text-left font-medium">Status</th>
+                <th className="px-5 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {rules.map((r) => (
-                <tr key={r.id} className={`border-b border-[var(--border)] last:border-0 hover:bg-slate-50/60 ${!r.enabled ? 'opacity-60' : ''}`}>
-                  <td className="py-3 px-5 mono text-[var(--text)]">{r.pattern}</td>
-                  <td className="py-3 px-3 text-xs text-[var(--muted)]">{r.match_field}</td>
-                  <td className="py-3 px-3 font-medium">{r.category}</td>
-                  <td className="py-3 px-3 tabular-nums text-xs">{r.priority}</td>
-                  <td className="py-3 px-3">
-                    <span className={`inline-flex px-2 py-0.5 rounded-full text-xs border ${
-                      r.created_from_correction
-                        ? 'bg-sky-50 text-sky-700 border-sky-200'
-                        : 'bg-slate-50 text-slate-600 border-slate-200'
-                    }`}>
-                      {r.created_from_correction ? 'learned' : 'seed'}
-                    </span>
+              {rules.map((rule) => (
+                <tr key={rule.id} className={`table-row ${!rule.enabled ? 'opacity-60' : ''}`}>
+                  <td className="px-5 py-3 mono text-[12px] text-[var(--text)]">{rule.pattern}</td>
+                  <td className="px-3 py-3 text-xs text-[var(--muted)]">{rule.match_field}</td>
+                  <td className="px-3 py-3 text-[12.5px] font-medium">{rule.category}</td>
+                  <td className="px-3 py-3 text-xs tabular-nums">{rule.priority}</td>
+                  <td className="px-3 py-3">
+                    <StatusBadge status={rule.created_from_correction ? 'info' : 'neutral'} tone={rule.created_from_correction ? 'info' : 'neutral'}>
+                      {rule.created_from_correction ? 'Learned' : 'Seed'}
+                    </StatusBadge>
                   </td>
-                  <td className="py-3 px-3">
+                  <td className="px-3 py-3">
                     <button
                       type="button"
-                      onClick={() => toggle(r)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-                        r.enabled
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                          : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                      onClick={() => toggle(rule)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        rule.enabled
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                          : 'border-stone-200 bg-stone-100 text-stone-600 hover:bg-stone-200'
                       }`}
                     >
-                      <span className={`h-1.5 w-1.5 rounded-full ${r.enabled ? 'bg-emerald-600' : 'bg-slate-400'}`} />
-                      {r.enabled ? 'Enabled' : 'Disabled'}
+                      <span className={`h-1.5 w-1.5 rounded-full ${rule.enabled ? 'bg-emerald-600' : 'bg-stone-400'}`} />
+                      {rule.enabled ? 'Enabled' : 'Disabled'}
                     </button>
                   </td>
-                  <td className="py-3 px-5 text-right">
-                    <button
-                      onClick={() => remove(r.id)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-rose-600 hover:underline"
-                    >
+                  <td className="px-5 py-3 text-right">
+                    <button onClick={() => remove(rule.id)} className="btn-quiet text-rose-600">
                       <Trash2 size={13} /> Delete
                     </button>
                   </td>
@@ -157,28 +149,46 @@ export default function RulesPage() {
                 </tr>
               )}
               {isLoading && (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-[var(--muted)]">Loading rules…</td>
-                </tr>
+                <tr><td colSpan={7} className="py-10 text-center text-[var(--muted)]">Loading rules…</td></tr>
               )}
             </tbody>
           </table>
         </div>
-      </Card>
 
-      <div className="bg-[var(--brand-soft)] border border-[var(--brand-2)] rounded-xl p-4 text-sm text-emerald-900">
-        <div className="flex items-center gap-2 font-semibold mb-2">
-          <Info size={16} className="text-[var(--brand)]" />
-          How categorization works
+        <div className="divide-y divide-[var(--border)] md:hidden">
+          {rules.map((rule) => (
+            <div key={rule.id} className={`space-y-2 p-4 ${!rule.enabled ? 'opacity-60' : ''}`}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="mono truncate text-[12px] font-medium">{rule.pattern}</div>
+                  <div className="mt-1 text-[11px] text-[var(--muted)]">
+                    {rule.match_field} · priority {rule.priority} · {rule.created_from_correction ? 'learned' : 'seed'}
+                  </div>
+                </div>
+                <StatusBadge status={rule.enabled ? 'approved' : 'neutral'} tone={rule.enabled ? 'approved' : 'neutral'}>
+                  {rule.enabled ? 'Enabled' : 'Disabled'}
+                </StatusBadge>
+              </div>
+              <div className="text-[12px] font-medium">{rule.category}</div>
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  onClick={() => toggle(rule)}
+                  className="btn-secondary h-8 px-3 text-xs"
+                >
+                  {rule.enabled ? 'Disable' : 'Enable'}
+                </button>
+                <button onClick={() => remove(rule.id)} className="btn-quiet text-rose-600">
+                  <Trash2 size={13} /> Delete
+                </button>
+              </div>
+            </div>
+          ))}
+          {!isLoading && rules.length === 0 && (
+            <EmptyState icon={SlidersHorizontal} title="No rules configured" description="Add a pattern rule above to start auto-categorizing." />
+          )}
         </div>
-        <ul className="list-disc pl-5 space-y-1 text-xs text-emerald-800/90 leading-relaxed">
-          <li>Deterministic, priority-ordered regex rules run against description and normalized merchant.</li>
-          <li>Built-in seeds cover common Indian merchants (Swiggy, Uber, Amazon, Netflix, Indian Oil, etc.) and required categories.</li>
-          <li>Manual corrections can learn a rule so future similar transactions auto-categorize.</li>
-          <li>Low-confidence or ambiguous items are marked <span className="mono">pending</span> for review; nothing is silently misclassified as final.</li>
-          <li>Credit-card bill payments are detected and categorized as <span className="mono">Credit Card Payment</span> and excluded from spend totals to avoid double-counting.</li>
-        </ul>
-      </div>
+      </Card>
     </div>
   );
 }

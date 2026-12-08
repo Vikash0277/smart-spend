@@ -63,6 +63,15 @@ export const apiSlice = createApi({
         { type: 'Analytics', id: 'SUMMARY' },
       ],
     }),
+    bulkCommitDocuments: builder.mutation({
+      query: (ids) => ({ url: '/documents/commit', method: 'POST', body: { ids } }),
+      invalidatesTags: [
+        { type: 'Documents', id: 'LIST' },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Review', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
     reprocessDocument: builder.mutation({
       query: (id) => ({ url: `/documents/${id}/reprocess`, method: 'POST' }),
       invalidatesTags: (_r, _e, id) => [
@@ -133,7 +142,19 @@ export const apiSlice = createApi({
     }),
     rejectMatch: builder.mutation({
       query: (id) => ({ url: `/reconciliation/${id}/reject`, method: 'POST' }),
-      invalidatesTags: [{ type: 'Review', id: 'LIST' }],
+      invalidatesTags: [
+        { type: 'Review', id: 'LIST' },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
+    keepAsIncome: builder.mutation({
+      query: (id) => ({ url: `/reconciliation/${id}/keep-income`, method: 'POST' }),
+      invalidatesTags: [
+        { type: 'Review', id: 'LIST' },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
     }),
     runReconciliation: builder.mutation({
       query: () => ({ url: '/reconciliation/run', method: 'POST' }),
@@ -182,6 +203,7 @@ export const {
   useLazyGetPreviewQuery,
   useUploadDocumentMutation,
   useCommitDocumentMutation,
+  useBulkCommitDocumentsMutation,
   useReprocessDocumentMutation,
   useDeleteDocumentMutation,
   useGetTransactionsQuery,
@@ -192,6 +214,7 @@ export const {
   useGetReviewQuery,
   useAcceptMatchMutation,
   useRejectMatchMutation,
+  useKeepAsIncomeMutation,
   useRunReconciliationMutation,
   useGetRulesQuery,
   useCreateRuleMutation,
@@ -202,16 +225,25 @@ export const {
   useGetCategoriesQuery,
 } = apiSlice;
 
-export async function downloadTransactionsCsv(params = {}) {
+async function downloadTransactions(params = {}, format = 'csv') {
   const sp = new URLSearchParams();
   Object.entries(clean(params)).forEach(([k, v]) => sp.set(k, v));
+  if (format === 'xlsx') sp.set('format', 'xlsx');
   const res = await fetch(`${API_BASE_URL}/transactions/export?${sp.toString()}`);
   if (!res.ok) throw new Error('Export failed');
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'smartspend-transactions.csv';
+  a.download = format === 'xlsx' ? 'smartspend-transactions.xlsx' : 'smartspend-transactions.csv';
   a.click();
   URL.revokeObjectURL(url);
+}
+
+export function downloadTransactionsCsv(params = {}) {
+  return downloadTransactions(params, 'csv');
+}
+
+export function downloadTransactionsExcel(params = {}) {
+  return downloadTransactions(params, 'xlsx');
 }
