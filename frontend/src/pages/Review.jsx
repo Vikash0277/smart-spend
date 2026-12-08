@@ -83,14 +83,22 @@ function SideRow({ side, label }) {
   );
 }
 
-function QueuePagination({ page, pageCount, total, pageSize, onChange }) {
+function QueuePagination({ page, pageCount, total, pageSize, onChange, onPageSizeChange }) {
   const start = total ? (page - 1) * pageSize + 1 : 0;
   const end = Math.min(page * pageSize, total);
   return (
     <div className="flex flex-col gap-2 border-t border-[var(--border)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-      <span className="text-[11px] tabular-nums text-[var(--muted)]">
-        Showing {start}–{end} of {total} · Page {page} of {pageCount}
-      </span>
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-[11px] tabular-nums text-[var(--muted)]">
+          Showing {start}–{end} of {total} · Page {page} of {pageCount}
+        </span>
+        <label className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+          Rows per page
+          <select value={pageSize} onChange={(event) => onPageSizeChange(Number(event.target.value))} className="inp inp-sm w-[72px]">
+            {[5, 10, 20, 50].map((size) => <option key={size} value={size}>{size}</option>)}
+          </select>
+        </label>
+      </div>
       <div className="flex gap-2">
         <button type="button" onClick={() => onChange(page - 1)} disabled={page <= 1} className="btn-secondary h-8 px-3 text-xs">
           <ChevronLeft size={13} /> Previous
@@ -102,9 +110,6 @@ function QueuePagination({ page, pageCount, total, pageSize, onChange }) {
     </div>
   );
 }
-
-const MATCH_PAGE_SIZE = 8;
-const PENDING_PAGE_SIZE = 10;
 
 export default function ReviewPage() {
   const { data = { pendingTransactions: [], suggestedMatches: [] }, isLoading, isFetching } = useGetReviewQuery();
@@ -123,16 +128,18 @@ export default function ReviewPage() {
   const [highlightKey, setHighlightKey] = useState(null);
   const [matchPage, setMatchPage] = useState(1);
   const [pendingPage, setPendingPage] = useState(1);
+  const [matchPageSize, setMatchPageSize] = useState(10);
+  const [pendingPageSize, setPendingPageSize] = useState(10);
 
   const matches = useMemo(() => data.suggestedMatches || [], [data.suggestedMatches]);
   const pending = useMemo(() => data.pendingTransactions || [], [data.pendingTransactions]);
   const clusters = useMemo(() => clusterMatches(matches), [matches]);
-  const matchPageCount = Math.max(1, Math.ceil(clusters.length / MATCH_PAGE_SIZE));
-  const pendingPageCount = Math.max(1, Math.ceil(pending.length / PENDING_PAGE_SIZE));
+  const matchPageCount = Math.max(1, Math.ceil(clusters.length / matchPageSize));
+  const pendingPageCount = Math.max(1, Math.ceil(pending.length / pendingPageSize));
   const currentMatchPage = Math.min(matchPage, matchPageCount);
   const currentPendingPage = Math.min(pendingPage, pendingPageCount);
-  const visibleClusters = clusters.slice((currentMatchPage - 1) * MATCH_PAGE_SIZE, currentMatchPage * MATCH_PAGE_SIZE);
-  const visiblePending = pending.slice((currentPendingPage - 1) * PENDING_PAGE_SIZE, currentPendingPage * PENDING_PAGE_SIZE);
+  const visibleClusters = clusters.slice((currentMatchPage - 1) * matchPageSize, currentMatchPage * matchPageSize);
+  const visiblePending = pending.slice((currentPendingPage - 1) * pendingPageSize, currentPendingPage * pendingPageSize);
   const clusterByTx = useMemo(() => {
     const map = new Map();
     clusters.forEach((cluster) => {
@@ -381,7 +388,14 @@ export default function ReviewPage() {
           />
         ) : null}
         {clusters.length > 0 && (
-          <QueuePagination page={currentMatchPage} pageCount={matchPageCount} total={clusters.length} pageSize={MATCH_PAGE_SIZE} onChange={setMatchPage} />
+          <QueuePagination
+            page={currentMatchPage}
+            pageCount={matchPageCount}
+            total={clusters.length}
+            pageSize={matchPageSize}
+            onChange={setMatchPage}
+            onPageSizeChange={(size) => { setMatchPageSize(size); setMatchPage(1); }}
+          />
         )}
       </Card>
 
@@ -491,7 +505,14 @@ export default function ReviewPage() {
           )}
         </div>
         {pending.length > 0 && (
-          <QueuePagination page={currentPendingPage} pageCount={pendingPageCount} total={pending.length} pageSize={PENDING_PAGE_SIZE} onChange={setPendingPage} />
+          <QueuePagination
+            page={currentPendingPage}
+            pageCount={pendingPageCount}
+            total={pending.length}
+            pageSize={pendingPageSize}
+            onChange={setPendingPage}
+            onPageSizeChange={(size) => { setPendingPageSize(size); setPendingPage(1); }}
+          />
         )}
       </Card>
     </div>
