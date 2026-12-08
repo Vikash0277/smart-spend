@@ -132,6 +132,30 @@ export const apiSlice = createApi({
       query: () => '/review',
       providesTags: [{ type: 'Review', id: 'LIST' }],
     }),
+    bulkReviewTransactions: builder.mutation({
+      query: (status) => ({ url: '/review/transactions/bulk', method: 'POST', body: { status } }),
+      invalidatesTags: [
+        { type: 'Review', id: 'LIST' },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
+    bulkAcceptMatches: builder.mutation({
+      query: (ids) => ({ url: '/reconciliation/bulk-accept', method: 'POST', body: { ids } }),
+      invalidatesTags: [
+        { type: 'Review', id: 'LIST' },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
+    bulkRejectMatches: builder.mutation({
+      query: (ids) => ({ url: '/reconciliation/bulk-reject', method: 'POST', body: { ids } }),
+      invalidatesTags: [
+        { type: 'Review', id: 'LIST' },
+        { type: 'Transactions', id: 'LIST' },
+        { type: 'Analytics', id: 'SUMMARY' },
+      ],
+    }),
     acceptMatch: builder.mutation({
       query: (id) => ({ url: `/reconciliation/${id}/accept`, method: 'POST' }),
       invalidatesTags: [
@@ -212,6 +236,9 @@ export const {
   useBulkCategorizeMutation,
   useCorrectCategoryMutation,
   useGetReviewQuery,
+  useBulkReviewTransactionsMutation,
+  useBulkAcceptMatchesMutation,
+  useBulkRejectMatchesMutation,
   useAcceptMatchMutation,
   useRejectMatchMutation,
   useKeepAsIncomeMutation,

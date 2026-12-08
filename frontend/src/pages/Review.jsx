@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
-import { RefreshCw, Check, X, GitCompare, CheckCircle2, ArrowLeftRight } from 'lucide-react';
+import { RefreshCw, Check, X, GitCompare, CheckCircle2, ArrowLeftRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   useGetReviewQuery,
   useGetCategoriesQuery,
+  useBulkReviewTransactionsMutation,
+  useBulkAcceptMatchesMutation,
+  useBulkRejectMatchesMutation,
   useUpdateTransactionMutation,
   useCorrectCategoryMutation,
   useAcceptMatchMutation,
@@ -80,6 +83,29 @@ function SideRow({ side, label }) {
   );
 }
 
+function QueuePagination({ page, pageCount, total, pageSize, onChange }) {
+  const start = total ? (page - 1) * pageSize + 1 : 0;
+  const end = Math.min(page * pageSize, total);
+  return (
+    <div className="flex flex-col gap-2 border-t border-[var(--border)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <span className="text-[11px] tabular-nums text-[var(--muted)]">
+        Showing {start}–{end} of {total} · Page {page} of {pageCount}
+      </span>
+      <div className="flex gap-2">
+        <button type="button" onClick={() => onChange(page - 1)} disabled={page <= 1} className="btn-secondary h-8 px-3 text-xs">
+          <ChevronLeft size={13} /> Previous
+        </button>
+        <button type="button" onClick={() => onChange(page + 1)} disabled={page >= pageCount} className="btn-secondary h-8 px-3 text-xs">
+          Next <ChevronRight size={13} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const MATCH_PAGE_SIZE = 8;
+const PENDING_PAGE_SIZE = 10;
+
 export default function ReviewPage() {
   const { data = { pendingTransactions: [], suggestedMatches: [] }, isLoading, isFetching } = useGetReviewQuery();
   const { data: categories = [] } = useGetCategoriesQuery();
@@ -88,14 +114,25 @@ export default function ReviewPage() {
   const [acceptMatch] = useAcceptMatchMutation();
   const [rejectMatch] = useRejectMatchMutation();
   const [keepAsIncome] = useKeepAsIncomeMutation();
+  const [bulkReviewTransactions, { isLoading: bulkReviewingTransactions }] = useBulkReviewTransactionsMutation();
+  const [bulkAcceptMatches, { isLoading: bulkAcceptingMatches }] = useBulkAcceptMatchesMutation();
+  const [bulkRejectMatches, { isLoading: bulkRejectingMatches }] = useBulkRejectMatchesMutation();
   const [runReconciliation, { isLoading: reconciling }] = useRunReconciliationMutation();
   const [msg, setMsg] = useState(null);
   const [activeIndex, setActiveIndex] = useState({});
   const [highlightKey, setHighlightKey] = useState(null);
+  const [matchPage, setMatchPage] = useState(1);
+  const [pendingPage, setPendingPage] = useState(1);
 
   const matches = useMemo(() => data.suggestedMatches || [], [data.suggestedMatches]);
   const pending = useMemo(() => data.pendingTransactions || [], [data.pendingTransactions]);
   const clusters = useMemo(() => clusterMatches(matches), [matches]);
+  const matchPageCount = Math.max(1, Math.ceil(clusters.length / MATCH_PAGE_SIZE));
+  const pendingPageCount = Math.max(1, Math.ceil(pending.length / PENDING_PAGE_SIZE));
+  const currentMatchPage = Math.min(matchPage, matchPageCount);
+  const currentPendingPage = Math.min(pendingPage, pendingPageCount);
+  const visibleClusters = clusters.slice((currentMatchPage - 1) * MATCH_PAGE_SIZE, currentMatchPage * MATCH_PAGE_SIZE);
+  const visiblePending = pending.slice((currentPendingPage - 1) * PENDING_PAGE_SIZE, currentPendingPage * PENDING_PAGE_SIZE);
   const clusterByTx = useMemo(() => {
     const map = new Map();
     clusters.forEach((cluster) => {
@@ -118,6 +155,7 @@ export default function ReviewPage() {
     });
     return map;
   }, [matches]);
+  const acceptablePendingCount = pending.filter((transaction) => transaction.category && !duplicateByTx.has(transaction.id)).length;
 
   const counts = data.counts || {
     lowConfidence: pending.length,
@@ -141,6 +179,47 @@ export default function ReviewPage() {
   const reject = (id) => act(() => rejectMatch(id).unwrap(), 'Match rejected. The rows stay in the ledger.');
   const keepIncome = (id) => act(() => keepAsIncome(id).unwrap(), 'Refund kept as income and removed from the match queue.');
   const rerun = () => act(() => runReconciliation().unwrap(), 'Reconciliation re-run complete.');
+
+  const acceptAllMatches = async () => {
+    if (clusters.length === 0 || bulkAcceptingMatches || bulkRejectingMatches) return;
+    const ids = clusters.map((cluster) => cluster.group[0].id);
+    if (!window.confirm(`Accept the highest-scoring candidate in each of the ${ids.length} match group(s)?`)) return;
+    try {
+      const result = await bulkAcceptMatches(ids).unwrap();
+      setMsg({ type: 'ok', text: `${result.accepted} best match(es) accepted.` });
+    } catch (e) {
+      setMsg({ type: 'err', text: getErrorMessage(e) });
+    }
+  };
+
+  const rejectAllMatches = async () => {
+    if (matches.length === 0 || bulkAcceptingMatches || bulkRejectingMatches) return;
+    if (!window.confirm(`Reject all ${matches.length} suggested match(es)?`)) return;
+    try {
+      const result = await bulkRejectMatches(matches.map((match) => match.id)).unwrap();
+      setMsg({ type: 'ok', text: `${result.rejected} suggested match(es) rejected.` });
+    } catch (e) {
+      setMsg({ type: 'err', text: getErrorMessage(e) });
+    }
+  };
+
+  const reviewAllTransactions = async (status) => {
+    const targetCount = status === 'approved' ? acceptablePendingCount : pending.length;
+    if (targetCount === 0 || bulkReviewingTransactions) return;
+    const action = status === 'approved' ? 'Accept' : 'Reject';
+    if (!window.confirm(`${action} ${targetCount} transaction(s)?`)) return;
+    try {
+      const result = await bulkReviewTransactions(status).unwrap();
+      setMsg({
+        type: 'ok',
+        text: status === 'approved'
+          ? `${result.updated} categorized transaction(s) accepted. Uncategorized and possible-duplicate rows remain in the queue.`
+          : `${result.updated} pending transaction(s) rejected.`,
+      });
+    } catch (e) {
+      setMsg({ type: 'err', text: getErrorMessage(e) });
+    }
+  };
 
   const pickAnother = (cluster) => {
     setActiveIndex((current) => {
@@ -275,20 +354,52 @@ export default function ReviewPage() {
       <AlertBanner type={msg?.type} message={msg?.text} onClose={() => setMsg(null)} />
       {isLoading && <div className="text-sm text-[var(--muted)]">Loading review queue…</div>}
 
-      <div className="grid gap-5 xl:grid-cols-2">
-        {clusters.map(renderMatchCard)}
-        {!isLoading && clusters.length === 0 && (
-          <div className="card-surface xl:col-span-2">
-            <EmptyState
-              icon={GitCompare}
-              title="No suggested matches"
-              description="Upload bank and credit card statements to detect CC bill payments, internal transfers, duplicates, and refunds."
-            />
+      <Card
+        title={`Suggested matches (${matches.length})`}
+        subtitle="Accept all chooses the highest-scoring candidate in each connected group."
+        actions={(
+          <div className="flex flex-wrap gap-2">
+            <AsyncButton onClick={acceptAllMatches} disabled={!clusters.length || bulkAcceptingMatches || bulkRejectingMatches} loadingText="Accepting…" className="btn-primary h-9 px-3 text-xs" title="Accept the top-scoring candidate from each group">
+              <Check size={13} /> Accept all
+            </AsyncButton>
+            <AsyncButton onClick={rejectAllMatches} disabled={!matches.length || bulkAcceptingMatches || bulkRejectingMatches} loadingText="Rejecting…" className="btn-secondary h-9 px-3 text-xs">
+              <X size={13} /> Reject all
+            </AsyncButton>
           </div>
         )}
-      </div>
+        bodyClassName="p-4 sm:p-5"
+      >
+        {clusters.length > 0 ? (
+          <div className="grid gap-5 xl:grid-cols-2">
+            {visibleClusters.map(renderMatchCard)}
+          </div>
+        ) : !isLoading ? (
+          <EmptyState
+            icon={GitCompare}
+            title="No suggested matches"
+            description="Upload bank and credit card statements to detect CC bill payments, internal transfers, duplicates, and refunds."
+          />
+        ) : null}
+        {clusters.length > 0 && (
+          <QueuePagination page={currentMatchPage} pageCount={matchPageCount} total={clusters.length} pageSize={MATCH_PAGE_SIZE} onChange={setMatchPage} />
+        )}
+      </Card>
 
-      <Card title="Low-confidence categories" bodyClassName="p-0">
+      <Card
+        title={`Low-confidence categories (${pending.length})`}
+        subtitle="Accept all approves categorized rows; uncategorized and possible-duplicate rows stay in the queue."
+        actions={(
+          <div className="flex flex-wrap gap-2">
+            <AsyncButton onClick={() => reviewAllTransactions('approved')} disabled={!acceptablePendingCount || bulkReviewingTransactions} loadingText="Accepting…" className="btn-primary h-9 px-3 text-xs" title="Accept categorized rows without a suggested duplicate">
+              <Check size={13} /> Accept all
+            </AsyncButton>
+            <AsyncButton onClick={() => reviewAllTransactions('rejected')} disabled={!pending.length || bulkReviewingTransactions} loadingText="Rejecting…" className="btn-secondary h-9 px-3 text-xs">
+              <X size={13} /> Reject all
+            </AsyncButton>
+          </div>
+        )}
+        bodyClassName="p-0"
+      >
         <div className="hidden overflow-x-auto md:block">
           <table className="min-w-[920px] text-sm">
             <thead className="table-head">
@@ -301,7 +412,7 @@ export default function ReviewPage() {
               </tr>
             </thead>
             <tbody>
-              {pending.map((t) => {
+              {visiblePending.map((t) => {
                 const duplicate = duplicateByTx.get(t.id);
                 const pct = Math.round(Number(t.confidence_score || 0) * 100);
                 const why = t.categorization_reason
@@ -333,7 +444,7 @@ export default function ReviewPage() {
         </div>
 
         <div className="divide-y divide-[var(--border)] md:hidden">
-          {pending.map((t) => {
+          {visiblePending.map((t) => {
             const duplicate = duplicateByTx.get(t.id);
             const pct = Math.round(Number(t.confidence_score || 0) * 100);
             const why = t.categorization_reason
@@ -379,6 +490,9 @@ export default function ReviewPage() {
             <EmptyState icon={CheckCircle2} title="All caught up" description="No pending transactions require manual review." />
           )}
         </div>
+        {pending.length > 0 && (
+          <QueuePagination page={currentPendingPage} pageCount={pendingPageCount} total={pending.length} pageSize={PENDING_PAGE_SIZE} onChange={setPendingPage} />
+        )}
       </Card>
     </div>
   );

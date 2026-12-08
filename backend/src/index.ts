@@ -376,54 +376,113 @@ app.get('/api/review', async (_req, res) => {
   });
 });
 
-app.post('/api/reconciliation/:id/accept', async (req, res) => {
-  const m = await db.prepare('SELECT * FROM reconciliation_matches WHERE id=?').get(req.params.id) as any;
-  if (!m) return res.status(404).json({ error: 'Not found' });
-  await db.transaction(async (tx) => {
-    await tx.prepare(`UPDATE reconciliation_matches SET status='accepted' WHERE id=?`).run(req.params.id);
+async function acceptReconciliationMatch(tx: any, match: any) {
+  await tx.prepare(`UPDATE reconciliation_matches SET status='accepted' WHERE id=?`).run(match.id);
 
-    if (m.match_type === 'duplicate') {
-      // keep A, exclude B from spend but preserve record
-      await tx.prepare(`UPDATE transactions SET linked_transaction_id=? WHERE id=? AND (linked_transaction_id IS NULL OR linked_transaction_id='')`).run(m.transaction_id_b, m.transaction_id_a);
-      await tx.prepare(`UPDATE transactions SET is_excluded_from_spend = true, exclude_reason='Excluded: confirmed duplicate of another transaction', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(m.transaction_id_a, m.transaction_id_b);
-      await tx.prepare(`UPDATE transactions SET review_status='approved', updated_at=NOW() WHERE id=?`).run(m.transaction_id_a);
-    } else if (m.match_type === 'cc_bill_payment' || m.match_type === 'internal_transfer') {
-      const reason = m.match_type === 'cc_bill_payment'
-        ? 'Excluded from spend: confirmed credit card bill payment / settlement (card purchases counted separately)'
-        : 'Excluded from spend: confirmed internal transfer';
-      await tx.prepare(`UPDATE transactions SET is_excluded_from_spend = true, exclude_reason=?, transaction_type='transfer', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(reason, m.transaction_id_b, m.transaction_id_a);
-      await tx.prepare(`UPDATE transactions SET is_excluded_from_spend = true, exclude_reason=?, transaction_type='transfer', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(reason, m.transaction_id_a, m.transaction_id_b);
-    } else if (m.match_type === 'refund') {
-      const [a, b] = await Promise.all([
-        tx.prepare('SELECT * FROM transactions WHERE id=?').get(m.transaction_id_a),
-        tx.prepare('SELECT * FROM transactions WHERE id=?').get(m.transaction_id_b),
-      ]) as any[];
-      // The positive side is the refund; the negative side is the original purchase.
-      const refund = (a.amount > 0 ? a : b.amount > 0 ? b : null);
-      const purchase = (refund?.id === a.id ? b : a);
-      if (refund) {
-        await tx.prepare(`UPDATE transactions SET transaction_type='refund', category='Refunds', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(purchase.id, refund.id);
-      }
-      await tx.prepare(`UPDATE transactions SET review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(refund?.id || null, purchase.id);
+  if (match.match_type === 'duplicate') {
+    // keep A, exclude B from spend but preserve record
+    await tx.prepare(`UPDATE transactions SET linked_transaction_id=? WHERE id=? AND (linked_transaction_id IS NULL OR linked_transaction_id='')`).run(match.transaction_id_b, match.transaction_id_a);
+    await tx.prepare(`UPDATE transactions SET is_excluded_from_spend = true, exclude_reason='Excluded: confirmed duplicate of another transaction', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(match.transaction_id_a, match.transaction_id_b);
+    await tx.prepare(`UPDATE transactions SET review_status='approved', updated_at=NOW() WHERE id=?`).run(match.transaction_id_a);
+  } else if (match.match_type === 'cc_bill_payment' || match.match_type === 'internal_transfer') {
+    const reason = match.match_type === 'cc_bill_payment'
+      ? 'Excluded from spend: confirmed credit card bill payment / settlement (card purchases counted separately)'
+      : 'Excluded from spend: confirmed internal transfer';
+    await tx.prepare(`UPDATE transactions SET is_excluded_from_spend = true, exclude_reason=?, transaction_type='transfer', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(reason, match.transaction_id_b, match.transaction_id_a);
+    await tx.prepare(`UPDATE transactions SET is_excluded_from_spend = true, exclude_reason=?, transaction_type='transfer', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(reason, match.transaction_id_a, match.transaction_id_b);
+  } else if (match.match_type === 'refund') {
+    const [a, b] = await Promise.all([
+      tx.prepare('SELECT * FROM transactions WHERE id=?').get(match.transaction_id_a),
+      tx.prepare('SELECT * FROM transactions WHERE id=?').get(match.transaction_id_b),
+    ]) as any[];
+    // The positive side is the refund; the negative side is the original purchase.
+    const refund = (a.amount > 0 ? a : b.amount > 0 ? b : null);
+    const purchase = (refund?.id === a.id ? b : a);
+    if (refund) {
+      await tx.prepare(`UPDATE transactions SET transaction_type='refund', category='Refunds', review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(purchase.id, refund.id);
+    }
+    await tx.prepare(`UPDATE transactions SET review_status='approved', linked_transaction_id=?, updated_at=NOW() WHERE id=?`).run(refund?.id || null, purchase.id);
+  }
+}
+
+async function rejectReconciliationMatch(tx: any, match: any) {
+  await tx.prepare(`UPDATE reconciliation_matches SET status='rejected' WHERE id=?`).run(match.id);
+  if (match.match_type === 'cc_bill_payment' || match.match_type === 'internal_transfer') {
+    // Rejecting the link means the user does not consider these a transfer pair.
+    // Put both rows back in the queue instead of silently excluding real spend.
+    await tx.prepare(`UPDATE transactions SET is_excluded_from_spend=false, exclude_reason=NULL,
+      linked_transaction_id=NULL, updated_at=NOW() WHERE id IN (?, ?)`).run(match.transaction_id_a, match.transaction_id_b);
+  } else if (match.match_type === 'refund') {
+    await tx.prepare(`UPDATE transactions SET linked_transaction_id=NULL, updated_at=NOW() WHERE id IN (?, ?)`).run(match.transaction_id_a, match.transaction_id_b);
+  }
+}
+
+function requestedIds(value: unknown): string[] {
+  return Array.isArray(value)
+    ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id.length > 0))]
+    : [];
+}
+
+app.post('/api/review/transactions/bulk', async (req, res) => {
+  const status = req.body?.status;
+  if (status !== 'approved' && status !== 'rejected') {
+    return res.status(400).json({ error: 'status must be approved or rejected' });
+  }
+  const result = status === 'approved'
+    ? await db.prepare(`UPDATE transactions AS t SET review_status='approved', updated_at=NOW()
+        WHERE t.review_status='pending' AND t.category IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM reconciliation_matches m
+            WHERE m.status='suggested' AND m.match_type='duplicate'
+              AND (m.transaction_id_a=t.id OR m.transaction_id_b=t.id)
+          )`).run()
+    : await db.prepare(`UPDATE transactions SET review_status='rejected', updated_at=NOW() WHERE review_status='pending'`).run();
+  res.json({ ok: true, updated: result.changes });
+});
+
+app.post('/api/reconciliation/bulk-accept', async (req, res) => {
+  const ids = requestedIds(req.body?.ids);
+  if (ids.length === 0) return res.status(400).json({ error: 'ids[] required' });
+  if (ids.length > 500) return res.status(400).json({ error: 'Bulk action is limited to 500 matches' });
+  let accepted = 0;
+  await db.transaction(async (tx) => {
+    for (const id of ids) {
+      const match = await tx.prepare(`SELECT * FROM reconciliation_matches WHERE id=? AND status='suggested'`).get(id) as any;
+      if (!match) continue;
+      await acceptReconciliationMatch(tx, match);
+      accepted++;
     }
   });
+  res.json({ ok: true, accepted });
+});
+
+app.post('/api/reconciliation/bulk-reject', async (req, res) => {
+  const ids = requestedIds(req.body?.ids);
+  if (ids.length === 0) return res.status(400).json({ error: 'ids[] required' });
+  if (ids.length > 500) return res.status(400).json({ error: 'Bulk action is limited to 500 matches' });
+  let rejected = 0;
+  await db.transaction(async (tx) => {
+    for (const id of ids) {
+      const match = await tx.prepare(`SELECT * FROM reconciliation_matches WHERE id=? AND status='suggested'`).get(id) as any;
+      if (!match) continue;
+      await rejectReconciliationMatch(tx, match);
+      rejected++;
+    }
+  });
+  res.json({ ok: true, rejected });
+});
+
+app.post('/api/reconciliation/:id/accept', async (req, res) => {
+  const match = await db.prepare('SELECT * FROM reconciliation_matches WHERE id=?').get(req.params.id) as any;
+  if (!match) return res.status(404).json({ error: 'Not found' });
+  await db.transaction(async (tx) => acceptReconciliationMatch(tx, match));
   res.json({ ok: true });
 });
 
 app.post('/api/reconciliation/:id/reject', async (req, res) => {
-  const m = await db.prepare('SELECT * FROM reconciliation_matches WHERE id=?').get(req.params.id) as any;
-  if (!m) return res.status(404).json({ error: 'Not found' });
-  await db.transaction(async (tx) => {
-    await tx.prepare(`UPDATE reconciliation_matches SET status='rejected' WHERE id=?`).run(req.params.id);
-    if (m.match_type === 'cc_bill_payment' || m.match_type === 'internal_transfer') {
-      // Rejecting the link means the user does not consider these a transfer pair.
-      // Put both rows back in the queue instead of silently excluding real spend.
-      await tx.prepare(`UPDATE transactions SET is_excluded_from_spend=false, exclude_reason=NULL,
-        linked_transaction_id=NULL, updated_at=NOW() WHERE id IN (?, ?)`).run(m.transaction_id_a, m.transaction_id_b);
-    } else if (m.match_type === 'refund') {
-      await tx.prepare(`UPDATE transactions SET linked_transaction_id=NULL, updated_at=NOW() WHERE id IN (?, ?)`).run(m.transaction_id_a, m.transaction_id_b);
-    }
-  });
+  const match = await db.prepare('SELECT * FROM reconciliation_matches WHERE id=?').get(req.params.id) as any;
+  if (!match) return res.status(404).json({ error: 'Not found' });
+  await db.transaction(async (tx) => rejectReconciliationMatch(tx, match));
   res.json({ ok: true });
 });
 
