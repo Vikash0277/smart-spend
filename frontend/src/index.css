@@ -186,6 +186,11 @@ textarea.inp {
   color: var(--text);
 }
 
+.btn-quiet:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .card-surface {
   background: var(--surface);
   border: 1px solid var(--border);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Plus, Trash2, SlidersHorizontal } from 'lucide-react';
 import {
   useGetRulesQuery,
@@ -8,25 +8,30 @@ import {
   useDeleteRuleMutation,
 } from '../features/api/apiSlice';
 import { getErrorMessage } from '../utils';
-import { PageHeader, Card, AlertBanner, Field, EmptyState, StatusBadge } from '../components/ui';
+import { AsyncButton, PageHeader, Card, AlertBanner, Field, EmptyState, StatusBadge } from '../components/ui';
 
 export default function RulesPage() {
   const { data: rules = [], isLoading, isFetching } = useGetRulesQuery();
   const { data: categories = [] } = useGetCategoriesQuery();
-  const [createRule] = useCreateRuleMutation();
+  const [createRule, { isLoading: creatingRule }] = useCreateRuleMutation();
   const [updateRule] = useUpdateRuleMutation();
   const [deleteRule] = useDeleteRuleMutation();
   const [form, setForm] = useState({ pattern: '', match_field: 'any', category: '', priority: 100 });
   const [msg, setMsg] = useState(null);
+  const creatingRef = useRef(false);
 
   const add = async (e) => {
     e.preventDefault();
+    if (creatingRef.current) return;
+    creatingRef.current = true;
     try {
       await createRule(form).unwrap();
       setForm({ pattern: '', match_field: 'any', category: form.category, priority: 100 });
       setMsg({ type: 'ok', text: 'Categorization rule added.' });
     } catch (e) {
       setMsg({ type: 'err', text: getErrorMessage(e) });
+    } finally {
+      creatingRef.current = false;
     }
   };
 
@@ -88,9 +93,9 @@ export default function RulesPage() {
               onChange={(e) => setForm((f) => ({ ...f, priority: Number(e.target.value) }))}
             />
           </Field>
-          <button className="btn-primary w-full">
+          <AsyncButton type="submit" busy={creatingRule} loadingText="Adding rule…" className="btn-primary w-full">
             <Plus size={15} /> Add rule
-          </button>
+          </AsyncButton>
         </form>
       </Card>
 
@@ -121,9 +126,10 @@ export default function RulesPage() {
                     </StatusBadge>
                   </td>
                   <td className="px-3 py-3">
-                    <button
+                    <AsyncButton
                       type="button"
                       onClick={() => toggle(rule)}
+                      loadingText="Saving…"
                       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                         rule.enabled
                           ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
@@ -132,12 +138,12 @@ export default function RulesPage() {
                     >
                       <span className={`h-1.5 w-1.5 rounded-full ${rule.enabled ? 'bg-emerald-600' : 'bg-stone-400'}`} />
                       {rule.enabled ? 'Enabled' : 'Disabled'}
-                    </button>
+                    </AsyncButton>
                   </td>
                   <td className="px-5 py-3 text-right">
-                    <button onClick={() => remove(rule.id)} className="btn-quiet text-rose-600">
+                    <AsyncButton onClick={() => remove(rule.id)} loadingText="Deleting…" className="btn-quiet text-rose-600">
                       <Trash2 size={13} /> Delete
-                    </button>
+                    </AsyncButton>
                   </td>
                 </tr>
               ))}
@@ -171,16 +177,17 @@ export default function RulesPage() {
               </div>
               <div className="text-[12px] font-medium">{rule.category}</div>
               <div className="flex items-center justify-between pt-1">
-                <button
+                <AsyncButton
                   type="button"
                   onClick={() => toggle(rule)}
+                  loadingText="Saving…"
                   className="btn-secondary h-8 px-3 text-xs"
                 >
                   {rule.enabled ? 'Disable' : 'Enable'}
-                </button>
-                <button onClick={() => remove(rule.id)} className="btn-quiet text-rose-600">
+                </AsyncButton>
+                <AsyncButton onClick={() => remove(rule.id)} loadingText="Deleting…" className="btn-quiet text-rose-600">
                   <Trash2 size={13} /> Delete
-                </button>
+                </AsyncButton>
               </div>
             </div>
           ))}

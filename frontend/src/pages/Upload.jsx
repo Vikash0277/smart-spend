@@ -19,7 +19,7 @@ import {
   useDeleteDocumentMutation,
 } from '../features/api/apiSlice';
 import { fmtMoney, fmtDocType, fmtShortDate, short, getErrorMessage } from '../utils';
-import { PageHeader, Card, StatusBadge, AlertBanner, Field, EmptyState } from '../components/ui';
+import { AsyncButton, PageHeader, Card, StatusBadge, AlertBanner, Field, EmptyState } from '../components/ui';
 
 function docIssues(doc) {
   if (doc.status === 'failed' && doc.error) return short(doc.error, 72);
@@ -245,20 +245,20 @@ export default function UploadPage() {
 
   const renderActions = (doc) => (
     <div className="flex flex-nowrap items-center justify-end gap-1 whitespace-nowrap">
-      <button onClick={(e) => { e.stopPropagation(); openPreview(doc.id); }} className="btn-quiet" title="Preview rows">
+      <AsyncButton onClick={(e) => { e.stopPropagation(); openPreview(doc.id); }} busy={previewId === doc.id && loadingPreview} loadingText="Loading…" className="btn-quiet" title="Preview rows">
         <Eye size={13} /> Preview
-      </button>
+      </AsyncButton>
       {doc.status === 'parsed' && (
-        <button onClick={(e) => { e.stopPropagation(); commit(doc.id); }} className="btn-quiet text-[var(--brand)]" title="Commit to ledger">
+        <AsyncButton onClick={(e) => { e.stopPropagation(); return commit(doc.id); }} loadingText="Committing…" className="btn-quiet text-[var(--brand)]" title="Commit to ledger">
           <Check size={13} /> Commit
-        </button>
+        </AsyncButton>
       )}
-      <button onClick={(e) => { e.stopPropagation(); reprocess(doc.id); }} className="btn-quiet" title="Reprocess">
+      <AsyncButton onClick={(e) => { e.stopPropagation(); return reprocess(doc.id); }} loadingText="Reprocessing…" className="btn-quiet" title="Reprocess">
         <RefreshCw size={13} />
-      </button>
-      <button onClick={(e) => { e.stopPropagation(); remove(doc.id); }} className="btn-quiet hover:!text-rose-700" title="Delete document">
+      </AsyncButton>
+      <AsyncButton onClick={(e) => { e.stopPropagation(); return remove(doc.id); }} loadingText="Deleting…" className="btn-quiet hover:!text-rose-700" title="Delete document">
         <Trash2 size={13} />
-      </button>
+      </AsyncButton>
     </div>
   );
 
@@ -268,14 +268,15 @@ export default function UploadPage() {
         title="Upload statements"
         updating={isFetching && !isLoading}
         actions={
-          <button
+          <AsyncButton
             onClick={commitAll}
             disabled={committingAll || readyDocs.length === 0}
+            loadingText="Committing…"
             className="btn-primary w-full sm:w-auto"
           >
             <Check size={15} />
             {committingAll ? 'Committing…' : `Commit ${readyDocs.length} ready file${readyDocs.length === 1 ? '' : 's'} to review`}
-          </button>
+          </AsyncButton>
         }
       />
 
@@ -344,10 +345,10 @@ export default function UploadPage() {
                   className="inp w-full"
                 />
               </Field>
-              <button onClick={onUpload} disabled={uploading} className="btn-primary">
+              <AsyncButton onClick={onUpload} disabled={uploading} loadingText="Uploading & parsing…" className="btn-primary">
                 <UploadCloud size={15} />
                 {uploading ? 'Uploading & parsing…' : `Upload & parse ${files.length} file${files.length === 1 ? '' : 's'}`}
-              </button>
+              </AsyncButton>
             </div>
           </div>
         )}
@@ -356,9 +357,9 @@ export default function UploadPage() {
       <Card
         title="Files"
         actions={
-          <button onClick={() => refetch()} className="btn-secondary h-9 px-3 text-xs">
+          <AsyncButton onClick={() => refetch()} loadingText="Refreshing…" className="btn-secondary h-9 px-3 text-xs">
             <RefreshCw size={13} /> Refresh
-          </button>
+          </AsyncButton>
         }
         bodyClassName="p-0"
       >
@@ -493,9 +494,9 @@ export default function UploadPage() {
         subtitle={preview?.document ? 'Nothing is saved to the ledger until you commit.' : 'Select a file above to inspect its extracted rows.'}
         actions={
           activeDoc?.status === 'parsed' ? (
-            <button onClick={() => commit(activeDoc.id)} className="btn-secondary h-9 px-3 text-xs">
+            <AsyncButton onClick={() => commit(activeDoc.id)} loadingText="Committing…" className="btn-secondary h-9 px-3 text-xs">
               <Check size={13} /> Commit this file
-            </button>
+            </AsyncButton>
           ) : null
         }
         bodyClassName="p-0"

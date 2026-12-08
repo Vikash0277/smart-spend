@@ -29,7 +29,7 @@ import {
   getErrorMessage,
   short,
 } from '../utils';
-import { PageHeader, Card, StatusBadge, AlertBanner, Field, EmptyState } from '../components/ui';
+import { AsyncButton, PageHeader, Card, StatusBadge, AlertBanner, Field, EmptyState } from '../components/ui';
 
 const PAGE_SIZE = 25;
 
@@ -84,9 +84,9 @@ export default function TransactionsPage() {
   });
   const { data: categories = [] } = useGetCategoriesQuery();
   const { data: summary } = useGetSummaryQuery();
-  const [updateTransaction] = useUpdateTransactionMutation();
-  const [bulkCategorize] = useBulkCategorizeMutation();
-  const [correctCategory] = useCorrectCategoryMutation();
+  const [updateTransaction, { isLoading: savingEdit }] = useUpdateTransactionMutation();
+  const [bulkCategorize, { isLoading: bulkSaving }] = useBulkCategorizeMutation();
+  const [correctCategory, { isLoading: savingCategory }] = useCorrectCategoryMutation();
 
   const rows = useMemo(() => data?.transactions || [], [data?.transactions]);
   const total = Number(data?.total || 0);
@@ -219,12 +219,12 @@ export default function TransactionsPage() {
         updating={isFetching && !isLoading}
         actions={
           <>
-            <button onClick={() => exportFile('csv')} className="btn-secondary flex-1 sm:flex-none">
+            <AsyncButton onClick={() => exportFile('csv')} loadingText="Exporting…" className="btn-secondary flex-1 sm:flex-none">
               <Download size={15} /> Export CSV
-            </button>
-            <button onClick={() => exportFile('xlsx')} className="btn-secondary flex-1 sm:flex-none">
+            </AsyncButton>
+            <AsyncButton onClick={() => exportFile('xlsx')} loadingText="Exporting…" className="btn-secondary flex-1 sm:flex-none">
               <FileSpreadsheet size={15} /> Export Excel
-            </button>
+            </AsyncButton>
           </>
         }
       />
@@ -323,21 +323,23 @@ export default function TransactionsPage() {
               )}
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <button
+              <AsyncButton
                 onClick={() => bulkApply(true)}
-                disabled={!bulkCategory || !selectedMerchant}
+                disabled={!bulkCategory || !selectedMerchant || bulkSaving}
+                loadingText="Applying…"
                 className="btn-primary h-9 px-3.5 text-xs"
                 title={selectedMerchant ? 'Apply and learn a rule from this merchant' : 'Select rows from one merchant to learn a rule'}
               >
                 Apply and save rule
-              </button>
-              <button
+              </AsyncButton>
+              <AsyncButton
                 onClick={() => bulkApply(false)}
-                disabled={!bulkCategory}
+                disabled={!bulkCategory || bulkSaving}
+                loadingText="Applying…"
                 className="btn-secondary h-9 px-3.5 text-xs"
               >
                 Apply only to selected
-              </button>
+              </AsyncButton>
               <button type="button" onClick={() => setSelected({})} className="btn-quiet h-9 justify-center">
                 Clear
               </button>
@@ -473,12 +475,12 @@ export default function TransactionsPage() {
             Showing {start}–{end} of {total.toLocaleString('en-IN')} · Page {page} of {pageCount}
           </div>
           <div className="flex gap-2">
-            <button onClick={() => goPage(page - 1)} disabled={page <= 1} className="btn-secondary h-9 flex-1 px-3 text-xs sm:flex-none">
+            <AsyncButton onClick={() => goPage(page - 1)} disabled={page <= 1 || isFetching} busy={isFetching} loadingText="Loading…" className="btn-secondary h-9 flex-1 px-3 text-xs sm:flex-none">
               <ChevronLeft size={14} /> Previous
-            </button>
-            <button onClick={() => goPage(page + 1)} disabled={page >= pageCount} className="btn-secondary h-9 flex-1 px-3 text-xs sm:flex-none">
+            </AsyncButton>
+            <AsyncButton onClick={() => goPage(page + 1)} disabled={page >= pageCount || isFetching} busy={isFetching} loadingText="Loading…" className="btn-secondary h-9 flex-1 px-3 text-xs sm:flex-none">
               Next <ChevronRight size={14} />
-            </button>
+            </AsyncButton>
           </div>
         </div>
       </Card>
@@ -539,11 +541,11 @@ export default function TransactionsPage() {
               </div>
             </div>
             <div className="sticky bottom-0 flex flex-col-reverse gap-2 border-t border-[var(--border)] bg-white px-5 py-4 sm:flex-row sm:justify-end">
-              <button onClick={() => setEditing(null)} className="btn-secondary">Cancel</button>
-              <button onClick={saveCategoryWithRule} className="btn-secondary text-[var(--brand)] border-[var(--brand-2)] bg-[var(--brand-soft)]">
+              <AsyncButton onClick={() => setEditing(null)} disabled={savingEdit || savingCategory} className="btn-secondary">Cancel</AsyncButton>
+              <AsyncButton onClick={saveCategoryWithRule} disabled={savingEdit || savingCategory} loadingText="Saving…" className="btn-secondary text-[var(--brand)] border-[var(--brand-2)] bg-[var(--brand-soft)]">
                 Save category + rule
-              </button>
-              <button onClick={saveEdit} className="btn-primary">Save changes</button>
+              </AsyncButton>
+              <AsyncButton onClick={saveEdit} disabled={savingEdit || savingCategory} loadingText="Saving…" className="btn-primary">Save changes</AsyncButton>
             </div>
           </div>
         </div>

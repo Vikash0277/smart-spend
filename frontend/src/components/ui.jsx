@@ -1,5 +1,41 @@
-import { X, AlertCircle, CheckCircle2, Info } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { X, AlertCircle, CheckCircle2, Info, LoaderCircle } from 'lucide-react';
 import { badgeColor, fmtStatus } from '../utils';
+
+export function AsyncButton({ onClick, disabled = false, busy = false, loadingText, children, type = 'button', ...props }) {
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const isBusy = pending || busy;
+
+  const handleClick = async (event) => {
+    if (disabled || busy || pendingRef.current) {
+      event.preventDefault();
+      return;
+    }
+    if (!onClick) return;
+    pendingRef.current = true;
+    setPending(true);
+    try {
+      await onClick(event);
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  };
+
+  return (
+    <button
+      {...props}
+      type={type}
+      onClick={handleClick}
+      disabled={disabled || isBusy}
+      aria-busy={isBusy || undefined}
+    >
+      {isBusy && <LoaderCircle size={14} className="shrink-0 animate-spin" />}
+      {isBusy && loadingText ? loadingText : children}
+    </button>
+  );
+}
 
 export function PageHeader({ title, subtitle, actions, updating }) {
   return (
@@ -126,7 +162,7 @@ export function BarRow({ label, amount, max, sub }) {
   return (
     <div className="space-y-1.5 sm:grid sm:grid-cols-[minmax(110px,150px)_1fr_auto] sm:items-center sm:gap-3 sm:space-y-0">
       <div className="flex min-w-0 items-baseline justify-between gap-2 sm:block">
-        <span className="truncate text-[13px] font-medium text-[var(--text)]" title={label}>{label}</span>
+        <span className="block min-w-0 truncate text-[13px] font-medium text-[var(--text)]" title={label}>{label}</span>
         <span className="shrink-0 text-[13px] font-semibold tabular-nums text-[var(--text)] sm:hidden">{amount}</span>
         {sub && <span className="block truncate text-[11px] text-[var(--muted)]">{sub}</span>}
       </div>

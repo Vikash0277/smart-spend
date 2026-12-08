@@ -9,7 +9,7 @@ import {
   DATE_PRESETS,
   getErrorMessage,
 } from '../utils';
-import { PageHeader, Card, StatCard, BarRow, AlertBanner, EmptyState, Field } from '../components/ui';
+import { AsyncButton, PageHeader, Card, StatCard, BarRow, AlertBanner, EmptyState, Field } from '../components/ui';
 
 const EMPTY_FILTERS = { date_from: '', date_to: '', account: '', payment_method: '', category: '' };
 
@@ -101,9 +101,9 @@ export default function Dashboard() {
       <div className="space-y-4">
         <PageHeader title="Dashboard" />
         <AlertBanner type="err" message={getErrorMessage(error, 'Failed to load dashboard summary')} />
-        <button onClick={refetch} className="btn-secondary">
+        <AsyncButton onClick={refetch} loadingText="Loading…" className="btn-secondary">
           <RotateCcw size={15} /> Retry
-        </button>
+        </AsyncButton>
       </div>
     );
   }
@@ -155,9 +155,9 @@ export default function Dashboard() {
               {(filterOpts?.categories || []).map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
             {hasActiveFilters && (
-              <button type="button" onClick={reset} className="btn-quiet col-span-2 sm:col-span-1">
+              <AsyncButton type="button" onClick={reset} busy={isFetching} loadingText="Updating…" className="btn-quiet col-span-2 sm:col-span-1">
                 Reset
-              </button>
+              </AsyncButton>
             )}
           </div>
         }
@@ -171,8 +171,8 @@ export default function Dashboard() {
           <Field label="To">
             <input type="date" value={filters.date_to} onChange={(e) => setFilters((f) => ({ ...f, date_to: e.target.value }))} className="inp w-full" />
           </Field>
-          <button type="submit" className="btn-primary">Apply range</button>
-          <button type="button" onClick={reset} className="btn-secondary">Clear</button>
+          <AsyncButton type="submit" busy={isFetching} loadingText="Applying…" className="btn-primary">Apply range</AsyncButton>
+          <AsyncButton type="button" onClick={reset} busy={isFetching} loadingText="Clearing…" className="btn-secondary">Clear</AsyncButton>
         </form>
       )}
 

@@ -11,7 +11,7 @@ import {
   useRunReconciliationMutation,
 } from '../features/api/apiSlice';
 import { fmtMoney, fmtShortDate, fmtTxType, confidenceColor, getErrorMessage, short } from '../utils';
-import { PageHeader, Card, StatusBadge, AlertBanner, EmptyState } from '../components/ui';
+import { AsyncButton, PageHeader, Card, StatusBadge, AlertBanner, EmptyState } from '../components/ui';
 
 function clusterMatches(matches) {
   const remaining = [...matches];
@@ -222,17 +222,17 @@ export default function ReviewPage() {
         </p>
 
         <div className="mt-3 flex flex-wrap gap-2">
-          <button onClick={() => accept(match.id)} className="btn-primary h-9 px-3.5 text-xs">
+          <AsyncButton onClick={() => accept(match.id)} loadingText="Saving…" className="btn-primary h-9 px-3.5 text-xs">
             <Check size={14} /> {primaryLabel}
-          </button>
+          </AsyncButton>
           {isRefund ? (
-            <button onClick={() => keepIncome(match.id)} className="btn-secondary h-9 px-3.5 text-xs">
+            <AsyncButton onClick={() => keepIncome(match.id)} loadingText="Saving…" className="btn-secondary h-9 px-3.5 text-xs">
               Keep as income
-            </button>
+            </AsyncButton>
           ) : (
-            <button onClick={() => reject(match.id)} className="btn-secondary h-9 px-3.5 text-xs">
+            <AsyncButton onClick={() => reject(match.id)} loadingText="Saving…" className="btn-secondary h-9 px-3.5 text-xs">
               <X size={14} /> {type === 'duplicate' ? 'Not a duplicate' : 'Not a match'}
-            </button>
+            </AsyncButton>
           )}
           {!isRefund && cluster.group.length > 1 && (
             <button onClick={() => pickAnother(cluster)} className="btn-secondary h-9 px-3.5 text-xs">
@@ -264,10 +264,10 @@ export default function ReviewPage() {
             <span className="rounded-full border border-stone-200 bg-stone-100 px-2.5 py-1 text-[11px] font-medium text-stone-600">
               Duplicates {counts.duplicates}
             </span>
-            <button onClick={rerun} disabled={reconciling} className="btn-secondary h-9 px-3 text-xs">
+            <AsyncButton onClick={rerun} disabled={reconciling} loadingText="Running…" className="btn-secondary h-9 px-3 text-xs">
               <RefreshCw size={13} className={reconciling ? 'animate-spin' : ''} />
               {reconciling ? 'Running…' : 'Re-run'}
-            </button>
+            </AsyncButton>
           </div>
         }
       />
@@ -363,14 +363,14 @@ export default function ReviewPage() {
                   {duplicate ? (
                     <button onClick={() => compare(t.id)} className="btn-secondary h-9 flex-1 px-3 text-xs">Compare</button>
                   ) : t.category ? (
-                    <button onClick={() => approveTx(t.id)} className="btn-primary h-9 flex-1 px-3 text-xs">Accept</button>
+                    <AsyncButton onClick={() => approveTx(t.id)} loadingText="Saving…" className="btn-primary h-9 flex-1 px-3 text-xs">Accept</AsyncButton>
                   ) : (
                     <select onChange={(e) => e.target.value && setCat(t.id, e.target.value)} defaultValue="" className="inp h-9 flex-1 text-xs">
                       <option value="">Choose category…</option>
                       {categories.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
                   )}
-                  <button onClick={() => rejectTx(t.id)} className="btn-quiet px-2 text-rose-600">Reject</button>
+                  <AsyncButton onClick={() => rejectTx(t.id)} loadingText="Saving…" className="btn-quiet px-2 text-rose-600">Reject</AsyncButton>
                 </div>
               </div>
             );
@@ -402,16 +402,16 @@ function ReviewRow({ tx, pct, why, categories, duplicate, onApprove, onReject, o
           {duplicate ? (
             <button onClick={onCompare} className="btn-secondary h-8 px-3 text-xs">Compare</button>
           ) : tx.category ? (
-            <button onClick={onApprove} className="btn-primary h-8 px-3 text-xs">Accept</button>
+            <AsyncButton onClick={onApprove} loadingText="Saving…" className="btn-primary h-8 px-3 text-xs">Accept</AsyncButton>
           ) : (
             <select onChange={(e) => e.target.value && onCategory(e.target.value)} defaultValue="" className="inp h-8 text-xs">
               <option value="">Choose category…</option>
               {categories.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           )}
-          <button onClick={onReject} className="btn-quiet px-2 text-rose-600">
+          <AsyncButton onClick={onReject} loadingText="Saving…" className="btn-quiet px-2 text-rose-600">
             <X size={12} /> Reject
-          </button>
+          </AsyncButton>
         </div>
       </td>
     </tr>
