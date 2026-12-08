@@ -2,8 +2,14 @@ import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 
 // Defaults to same-origin /api (Vite dev proxy in development).
 // Set VITE_API_BASE_URL for deployments where the backend is on another domain.
-const configuredBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
-export const API_BASE_URL = (configuredBaseUrl || '/api').replace(/\/+$/, '');
+// The backend serves every route under /api, so append it when a bare origin
+// (for example https://my-backend.onrender.com) is configured.
+const configuredBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+export const API_BASE_URL = !configuredBaseUrl
+  ? '/api'
+  : /\/api$/.test(configuredBaseUrl)
+    ? configuredBaseUrl
+    : `${configuredBaseUrl}/api`;
 
 const clean = (params = {}) => {
   const out = {};

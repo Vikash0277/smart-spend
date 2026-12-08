@@ -137,7 +137,7 @@ If you deploy the backend to Render, use these service settings:
 
 `render.yaml` in the repo root contains the same configuration for Blueprint deploys. Render does **not** install dependencies automatically when a custom build command is set, so `npm ci` must be included in the build command.
 
-Required environment variables: `DATABASE_URL`, `STORAGE_DRIVER=cloudinary`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `CORS_ORIGIN` (your frontend URL).
+Required environment variables: `DATABASE_URL`, `STORAGE_DRIVER=cloudinary`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `CORS_ORIGIN` (comma-separated list of allowed frontend origins, for example `https://my-app.vercel.app,https://my-app-git-main.vercel.app`).
 
 ### Frontend deployment
 
@@ -147,7 +147,7 @@ The frontend defaults to calling the API at `/api` on the same origin. If the ba
 VITE_API_BASE_URL=https://smartspend-backend.onrender.com/api
 ```
 
-See `frontend/.env.example`. Vite environment variables are baked into the bundle during the build, so rebuild/redeploy after changing the value.
+The `/api` suffix is appended automatically if you configure only the backend origin. See `frontend/.env.example`. Vite environment variables are baked into the bundle during the build, so rebuild/redeploy after changing the value.
 
 Typical static host settings:
 

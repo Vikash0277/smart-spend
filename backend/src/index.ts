@@ -13,9 +13,20 @@ import { uid, round2 } from './utils';
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
-const CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://localhost:5173';
+const ALLOWED_ORIGINS = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
 
-app.use(cors({ origin: CORS_ORIGIN, credentials: true }));
+app.use(cors({
+  origin(origin, callback) {
+    // Allow requests without an Origin header (curl, health checks, server-to-server).
+    if (!origin || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+    logger.warn('cors origin blocked', { origin, allowed: ALLOWED_ORIGINS });
+    return callback(null, false);
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: '2mb' }));
 
 // HTTP request log: method, path, status and duration for every request.
