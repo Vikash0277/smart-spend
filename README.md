@@ -5,7 +5,7 @@ End-to-end web app that ingests bank/credit-card/payment documents (CSV, Excel, 
 ## What’s implemented
 
 - **Upload & processing**: multi-file upload (`.csv`, `.xls/.xlsx`, `.pdf`), SHA-256 fingerprint for idempotent re-uploads, document type auto-detect (or user override), per-document status/errors, raw-row preview before commit.
-- **Parsing (isolated parsers)**: CSV (delimiter/header detection), Excel (worksheet scan + header detection), PDF (text extraction + heuristic line parser). Each parser emits raw rows with `source row/sheet/page`, original date/amount text, and parse warnings.
+- **Parsing (isolated parsers)**: CSV (delimiter and header detection, including statement metadata before the header), Excel (worksheet scan + header detection), and PDF (position-aware bank table extraction plus a text-line fallback). Each parser emits raw rows with `source row/sheet/page`, original date/amount text, and parse warnings. Scanned/image-only PDFs need OCR and are not parsed automatically.
 - **Normalization**: common transaction model (date ISO + original text, signed amount, currency, type, category, masked account, reference, source ref, confidence, review status). Raw extraction is preserved; normalized rows stored separately.
 - **Categorization**: deterministic rule engine (priority regex rules) seeded for required categories (Food & Dining, Travel, Shopping, Entertainment, Utilities & Bills, Healthcare, Subscriptions, Rent & Housing, Financial Charges, Cash Withdrawals, Transfers, Income, Credit Card Payment, Refunds, Others). Manual correction + bulk recategorize; “learn rule from correction” saves reusable rules. Low-confidence/unparsed items go to review queue.
 - **Reconciliation (critical)**:
@@ -22,9 +22,9 @@ End-to-end web app that ingests bank/credit-card/payment documents (CSV, Excel, 
 
 - **Frontend**: React + Vite + Tailwind + Recharts + React Router
 - **Backend**: Node.js + Express (TypeScript)
-- **DB**: PostgreSQL (local via `docker-compose.yml`, or hosted on Neon). Schema in `backend/schema.postgres.sql`.
+- **DB**: PostgreSQL (local via `docker-compose.yml`, or hosted on Neon).
 - **File storage**: local disk in development, Cloudinary in deployed environments.
-- **Parsing**: `csv-parse`, `exceljs`, `pdf-parse` (pdf.js text extraction + heuristic row parser)
+- **Parsing**: `csv-parse`, `exceljs`, `pdf-parse` (pdf.js text extraction and table-aware PDF parsing)
 
 ## Project structure
 
@@ -33,7 +33,7 @@ smart-spend/
   backend/
     src/
       index.ts                 # API server/routes
-      db.ts                    # SQLite schema + init (idempotent)
+      db.ts                    # PostgreSQL connection + schema initialization
       services.ts              # upload/process/commit orchestration
       parsers/index.ts         # CSV/XLSX/PDF parsers (isolated)
       normalize.ts             # raw -> canonical ledger
@@ -41,9 +41,8 @@ smart-spend/
       reconciliation.ts        # duplicates/transfers/CC bill/refunds
       utils.ts                 # date/amount/hash/mask helpers
       generate-sample-data.ts  # sample dataset generator
-    schema.postgres.sql        # Postgres-ready schema (for migration)
+    schema.postgres.sql        # PostgreSQL schema
     sample-data/               # generated sample inputs
-    data/                      # sqlite db (runtime)
     uploads/                   # stored original files (runtime)
   frontend/
     src/
@@ -54,37 +53,55 @@ smart-spend/
   docs/                        # API + architecture notes
 ```
 
-## Setup & run (local)
+## Quick setup for an instructor
 
-### Prerequisites
-- Node.js 18+ (tested with Node 24)
+Use Node.js 20 or newer, npm, and Docker with the Compose plugin. From a terminal, clone the repository and start PostgreSQL:
 
-### 1) Database + backend
 ```bash
-# from the repo root: start local Postgres
+git clone https://github.com/Vikash0277/smart-spend.git
+cd smart-spend
 docker compose up -d
+```
 
+In a second terminal, configure and start the backend:
+
+```bash
 cd backend
-npm install
-cp .env.example .env   # set DATABASE_URL (local compose or Neon)
+npm ci
+cp .env.example .env
 npm run dev
 ```
-Backend runs at `http://localhost:4000` (API under `/api`) and requires a running Postgres database (`docker compose` above, or a Neon connection string in `backend/.env`).
 
-### 2) Frontend
+The checked-in `.env.example` uses the local Docker database settings. For a different database, edit `backend/.env` and set `DATABASE_URL`. Local file storage is the default; uploaded files are written under `backend/uploads`.
+
+In a third terminal, start the frontend:
+
 ```bash
 cd frontend
-npm install
+npm ci
+cp .env.example .env.local
 npm run dev
 ```
-Frontend runs at `http://localhost:5173` and proxies `/api` to the backend.
 
-### 3) Generate sample data (optional)
+Open **http://localhost:5173**. The backend health check is **http://localhost:4000/api/health**. The frontend's default `/api` URL is proxied to the local backend by Vite.
+
+To try the included sample statements, use the files in `backend/sample-data/`, including CSV, XLSX, and duplicate-upload examples.
+
+To generate a fresh set of sample data (optional):
+
 ```bash
 cd backend
 npm run seed:sample
 ```
-Creates sample CSV/XLSX files in `backend/sample-data/` covering: mixed formats, different date styles, CC bill payment (25,000) + matching card purchases, refunds, internal transfer, and a duplicate-copy file.
+
+The generator creates sample CSV/XLSX files covering mixed formats, date styles, credit-card bill payments, refunds, internal transfers, and duplicate uploads.
+
+### Local setup notes
+
+- Start PostgreSQL before `npm run dev`; the backend initializes its tables at startup.
+- Run the backend and frontend in separate terminals and leave both running while using the app.
+- To use a hosted Postgres database, replace `DATABASE_URL` in `backend/.env` with its connection string.
+- To reprocess an already-uploaded document after changing parser code, use its **Reprocess** action on the Upload page.
 
 ## Using the app (demo flow)
 
