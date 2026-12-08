@@ -53,7 +53,7 @@ smart-spend/
   docs/                        # API + architecture notes
 ```
 
-## Quick setup for an instructor
+## Quick start: run locally
 
 Use Node.js 20 or newer, npm, and Docker with the Compose plugin. From a terminal, clone the repository and start PostgreSQL:
 
