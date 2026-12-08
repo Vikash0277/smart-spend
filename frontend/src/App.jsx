@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { NavLink, Route, Routes, Navigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -12,11 +12,26 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useGetReviewQuery } from './features/api/apiSlice';
-import Dashboard from './pages/Dashboard';
-import UploadPage from './pages/Upload';
-import TransactionsPage from './pages/Transactions';
-import ReviewPage from './pages/Review';
-import RulesPage from './pages/Rules';
+
+const routeImports = {
+  '/': () => import('./pages/Dashboard'),
+  '/upload': () => import('./pages/Upload'),
+  '/transactions': () => import('./pages/Transactions'),
+  '/review': () => import('./pages/Review'),
+  '/rules': () => import('./pages/Rules'),
+};
+
+const Dashboard = lazy(routeImports['/']);
+const UploadPage = lazy(routeImports['/upload']);
+const TransactionsPage = lazy(routeImports['/transactions']);
+const ReviewPage = lazy(routeImports['/review']);
+const RulesPage = lazy(routeImports['/rules']);
+
+const prefetchRoute = (to) => {
+  routeImports[to]?.().catch(() => {
+    // A retry happens automatically when the route renders.
+  });
+};
 
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
@@ -25,6 +40,23 @@ const nav = [
   { to: '/review', label: 'Review Queue', icon: CheckSquare, showBadge: true },
   { to: '/rules', label: 'Rules', icon: SlidersHorizontal },
 ];
+
+function RouteFallback() {
+  return (
+    <div className="space-y-6" aria-busy="true">
+      <div className="h-8 w-48 rounded-lg bg-slate-200/70 animate-pulse" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div key={i} className="h-28 rounded-xl bg-white border border-[var(--border)] animate-pulse" />
+        ))}
+      </div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div className="h-80 rounded-xl bg-white border border-[var(--border)] animate-pulse" />
+        <div className="h-80 rounded-xl bg-white border border-[var(--border)] animate-pulse" />
+      </div>
+    </div>
+  );
+}
 
 function SidebarContent({ reviewCount, onNavigate }) {
   return (
@@ -58,6 +90,8 @@ function SidebarContent({ reviewCount, onNavigate }) {
             to={to}
             end={to === '/'}
             onClick={onNavigate}
+            onMouseEnter={() => prefetchRoute(to)}
+            onFocus={() => prefetchRoute(to)}
             className={({ isActive }) =>
               `flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
                 isActive
@@ -137,14 +171,16 @@ export default function App() {
 
         <main className="flex-1 min-w-0">
           <div className="max-w-[1440px] mx-auto px-4 py-5 sm:px-6 md:p-8">
-            <Routes>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/upload" element={<UploadPage />} />
-              <Route path="/transactions" element={<TransactionsPage />} />
-              <Route path="/review" element={<ReviewPage />} />
-              <Route path="/rules" element={<RulesPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                <Route path="/" element={<Dashboard />} />
+                <Route path="/upload" element={<UploadPage />} />
+                <Route path="/transactions" element={<TransactionsPage />} />
+                <Route path="/review" element={<ReviewPage />} />
+                <Route path="/rules" element={<RulesPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
           </div>
         </main>
       </div>
