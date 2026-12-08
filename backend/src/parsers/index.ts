@@ -20,7 +20,7 @@ const DESC_KEYS = ['description', 'narration', 'particulars', 'details', 'transa
 const AMOUNT_KEYS = ['amount', 'amt', 'transaction amount', 'txn amount', 'value', 'debit credit', 'withdrawal deposit'];
 const DEBIT_KEYS = ['debit', 'withdrawal', 'withdrawals', 'debit amount', 'dr', 'withdrawal amt', 'debit inr', 'debit (inr)', 'spent', 'withdrawal amount'];
 const CREDIT_KEYS = ['credit', 'deposit', 'deposits', 'credit amount', 'cr', 'deposit amt', 'credit inr', 'credit (inr)', 'received', 'deposit amount'];
-const REF_KEYS = ['reference', 'ref', 'ref no', 'reference no', 'reference number', 'txn id', 'transaction id', 'utr', 'cheque no', 'cheque/ref no', 'cheque no ref no'];
+const REF_KEYS = ['reference', 'ref', 'ref no', 'reference no', 'reference number', 'txn id', 'transaction id', 'utr', 'cheque no', 'cheque/ref no', 'cheque no ref no', 'chq ref no'];
 const BAL_KEYS = ['balance', 'closing balance', 'running balance', 'available balance', 'balance inr'];
 
 function normKey(k: string) {
@@ -243,6 +243,22 @@ export async function parseCsvFile(filePath: string, originalName: string): Prom
   // detect delimiter
   const firstLine = text.split(/\r?\n/).find((l) => l.trim().length > 0) || '';
   const delim = [',', ';', '\t', '|'].sort((a, b) => (firstLine.split(b).length - firstLine.split(a).length))[0] || ',';
+  const matrix = parseCsv(text, { columns: false, skip_empty_lines: true, delimiter: delim, relax_column_count: true, trim: true }) as any[][];
+  const detectedHeader = normalizeHeaderRow(matrix);
+  if (detectedHeader) {
+    const rows = rowsFromMatrix(matrix, 'csv');
+    const detectedType = detectTypeFromText(text, originalName);
+    return {
+      rows,
+      detectedType,
+      parser: 'csv',
+      accountName: detectAccountName(text),
+      paymentMethod: detectedType === 'credit_card_statement' ? 'credit_card' : detectedType === 'bank_statement' ? 'bank_account' : 'payment_gateway',
+      currency: detectCurrency(text),
+      warnings: [],
+    };
+  }
+
   let records: any[] = [];
   let warnings: string[] = [];
   try {
@@ -261,8 +277,7 @@ export async function parseCsvFile(filePath: string, originalName: string): Prom
     return [...DATE_KEYS, ...DESC_KEYS, ...AMOUNT_KEYS, ...DEBIT_KEYS, ...CREDIT_KEYS].some((k) => n.includes(k) || n === k);
   });
   if (!usable) {
-    const matrix = parseCsv(text, { columns: false, skip_empty_lines: true, delimiter: delim, relax_column_count: true, trim: true });
-    const rows = rowsFromMatrix(matrix as any[][], 'csv');
+    const rows = rowsFromMatrix(matrix, 'csv');
     return { rows, detectedType: detectTypeFromText(text, originalName), parser: 'csv-matrix', accountName: detectAccountName(text), paymentMethod: null, currency: detectCurrency(text), warnings: ['CSV headers not recognized; used matrix fallback'] };
   }
 
@@ -301,12 +316,113 @@ export async function parseExcelFile(filePath: string, originalName: string): Pr
   return { rows: allRows, detectedType, parser: 'excel', accountName: detectAccountName(allText), paymentMethod: detectedType === 'credit_card_statement' ? 'credit_card' : detectedType === 'bank_statement' ? 'bank_account' : null, currency: detectCurrency(allText), warnings };
 }
 
+type PdfTextItem = { str: string; x: number; y: number; width: number };
+
+function groupPdfLines(items: PdfTextItem[]) {
+  const lines: Array<{ y: number; items: PdfTextItem[] }> = [];
+  for (const item of [...items].sort((a, b) => b.y - a.y || a.x - b.x)) {
+    let line = lines.find((candidate) => Math.abs(candidate.y - item.y) <= 1.5);
+    if (!line) {
+      line = { y: item.y, items: [] };
+      lines.push(line);
+    }
+    line.items.push(item);
+  }
+  return lines.map((line) => line.items.sort((a, b) => a.x - b.x));
+}
+
+function parseBankTablePage(items: PdfTextItem[], sourceLabel: string, rowOffset: number) {
+  const lines = groupPdfLines(items);
+  const headerLine = lines.find((line) => {
+    const text = line.map((item) => item.str).join(' ').toLowerCase();
+    return /narration/.test(text) && /withdrawal/.test(text) && /deposit/.test(text) && /closing balance/.test(text);
+  });
+  if (!headerLine) return null;
+
+  const headerX = (pattern: RegExp) => headerLine.find((item) => pattern.test(item.str.toLowerCase()))?.x;
+  const narrationX = headerX(/narration/);
+  const referenceX = headerX(/(?:chq|cheque).*ref/);
+  const valueDateX = headerX(/value\s*dt/);
+  const withdrawalX = headerX(/withdrawal/);
+  const depositX = headerX(/deposit/);
+  const balanceX = headerX(/closing\s*balance/);
+  if ([narrationX, referenceX, valueDateX, withdrawalX, depositX, balanceX].some((x) => x === undefined)) return null;
+
+  const datePattern = /^(\d{1,2}[\-/\.]\d{1,2}[\-/\.]\d{2,4}|\d{4}[\-/\.]\d{1,2}[\-/\.]\d{1,2}|\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4})$/;
+  const cellText = (line: PdfTextItem[], from: number, to: number) => line
+    .filter((item) => item.x >= from && item.x < to)
+    .map((item) => item.str.trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const records: Record<string, string>[] = [];
+  let previous: Record<string, string> | null = null;
+
+  for (const line of lines) {
+    const dateItem = line.find((item) => item.x < narrationX! && datePattern.test(item.str.trim()));
+    if (dateItem) {
+      const desc = cellText(line, narrationX!, referenceX!);
+      const debit = cellText(line, withdrawalX!, depositX!);
+      const credit = cellText(line, depositX!, balanceX!);
+      const balance = line.filter((item) => item.x >= balanceX!).map((item) => item.str.trim()).filter(Boolean).join(' ');
+      const ref = cellText(line, referenceX!, valueDateX!);
+      if (!desc || (!debit && !credit)) {
+        previous = null;
+        continue;
+      }
+      previous = {
+        Date: dateItem.str.trim(),
+        Narration: desc,
+        'Chq./Ref.No.': ref,
+        'Withdrawal Amt.': debit,
+        'Deposit Amt.': credit,
+        'Closing Balance': balance,
+      };
+      records.push(previous);
+      continue;
+    }
+
+    if (!previous) continue;
+    const continuation = cellText(line, narrationX!, referenceX!);
+    if (continuation && !/^(brought forward|carried forward)$/i.test(continuation)) {
+      previous.Narration = `${previous.Narration} ${continuation}`.replace(/\s+/g, ' ').trim();
+    }
+  }
+
+  const rows = records
+    .map((record, index) => rowToExtraction(record, rowOffset + index + 1, sourceLabel))
+    .filter((row): row is Omit<RawExtraction, 'document_id'> => Boolean(row));
+  return { rows, text: lines.map((line) => line.map((item) => item.str).join(' ')).join('\n') };
+}
+
 export async function parsePdfFile(filePath: string, originalName: string): Promise<ParseResult> {
-  // pdf-parse v1
+  // Preserve text-item coordinates so table columns remain distinguishable.
   const pdfParse = require('pdf-parse');
   const buf = fs.readFileSync(filePath);
-  const data = await pdfParse(buf);
-  const text: string = data.text || '';
+  const pageMarker = '__SMARTSPEND_PDF_PAGE__';
+  const data = await pdfParse(buf, {
+    pagerender: async (page: any) => {
+      const content = await page.getTextContent({ normalizeWhitespace: true, disableCombineTextItems: true });
+      const items: PdfTextItem[] = content.items
+        .filter((item: any) => typeof item.str === 'string' && item.str.trim())
+        .map((item: any) => ({ str: item.str, x: item.transform[4], y: item.transform[5], width: item.width }));
+      return `${pageMarker}${JSON.stringify(items)}`;
+    },
+  });
+  const pages: PdfTextItem[][] = String(data.text || '').split(pageMarker).slice(1).map((page: string) => {
+    try { return JSON.parse(page.trim()) as PdfTextItem[]; } catch { return []; }
+  });
+  let rowOffset = 0;
+  const pageResults = pages.map((items, index) => {
+    const parsed = parseBankTablePage(items, `pdf page ${index + 1}`, rowOffset);
+    rowOffset += parsed?.rows.length || 0;
+    return parsed;
+  });
+  const bankRows = pageResults.some(Boolean)
+    ? pageResults.flatMap((page) => page?.rows || [])
+    : [];
+  const text = pageResults.map((page, index) => page?.text || groupPdfLines(pages[index]).map((line) => line.map((item) => item.str).join(' ')).join('\n')).join('\n');
   const warnings: string[] = [];
   const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const detectedType = detectTypeFromText(text, originalName);
@@ -318,9 +434,9 @@ export async function parsePdfFile(filePath: string, originalName: string): Prom
   // amount at end: optional currency, number, optional CR/DR
   const amtEndRe = /(.+?)\s+(-?\(?[₹$€£]?\s*[\d,]+(?:\.\d{1,2})\)?)\s*(CR|DR|Cr|Dr)?\s*$/;
 
-  const rows: Omit<RawExtraction, 'document_id'>[] = [];
+  const rows: Omit<RawExtraction, 'document_id'>[] = [...bankRows];
   let rowIndex = 0;
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = 0; rows.length === 0 && i < lines.length; i++) {
     const line = lines[i];
     if (isNoiseLine(line)) continue;
     const dm = line.match(dateRe);
@@ -407,7 +523,7 @@ export async function parsePdfFile(filePath: string, originalName: string): Prom
   return {
     rows,
     detectedType,
-    parser: 'pdf-heuristic',
+    parser: bankRows.length ? 'pdf-table' : 'pdf-heuristic',
     accountName,
     paymentMethod: detectedType === 'credit_card_statement' ? 'credit_card' : detectedType === 'bank_statement' ? 'bank_account' : null,
     currency,
