@@ -172,7 +172,7 @@ Typical static host settings:
 - **Build Command**: `npm ci && npm run build`
 - **Publish Directory**: `dist`
 - If using same-origin `/api`, add a rewrite/proxy from `/api/*` to your backend URL.
-- Add an SPA fallback rewrite from `/*` to `/index.html` for React Router routes.
+- `frontend/vercel.json` provides an SPA fallback to `index.html`, so direct links and browser refreshes work on client-side routes. Keep this file in the frontend deployment root.
 
 ## Logging
 
