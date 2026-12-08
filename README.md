@@ -40,7 +40,6 @@ smart-spend/
       categorization.ts        # rules + learn-from-correction
       reconciliation.ts        # duplicates/transfers/CC bill/refunds
       utils.ts                 # date/amount/hash/mask helpers
-      generate-sample-data.ts  # sample dataset generator
     schema.postgres.sql        # PostgreSQL schema
     uploads/                   # stored original files (runtime)
   frontend/
@@ -49,6 +48,7 @@ smart-spend/
       App.jsx                  # layout/routes
       pages/                   # Dashboard/Upload/Transactions/Review/Rules
   docker-compose.yml           # Postgres (optional, for later)
+  sample-data/                 # example bank statements (CSV, PDF, XLSX)
   docs/                        # API + architecture notes
 ```
 
@@ -84,14 +84,7 @@ npm run dev
 
 Open **http://localhost:5173**. The backend health check is **http://localhost:4000/api/health**. The frontend's default `/api` URL is proxied to the local backend by Vite.
 
-Sample statements are not checked into the repository. To generate demo CSV/XLSX files, run this optional command:
-
-```bash
-cd backend
-npm run seed:sample
-```
-
-The generator creates sample CSV/XLSX files covering mixed formats, date styles, credit-card bill payments, refunds, internal transfers, and duplicate uploads.
+Three masked example statements are included in the project-level `sample-data/` folder. On the Upload page, choose **Add** beside a sample statement to add it to the upload queue, then click **Upload & parse** to try the normal import flow. The CSV, PDF, and Excel examples retain their original file formats.
 
 ### Local setup notes
 
@@ -102,7 +95,7 @@ The generator creates sample CSV/XLSX files covering mixed formats, date styles,
 
 ## Using the app (demo flow)
 
-1. Optionally run `cd backend && npm run seed:sample`, then open **Upload** and add files from `backend/sample-data/`.
+1. Open **Upload**, add one or more sample statements from the sample cards (or browse for your own files), then click **Upload & parse**.
 2. Inspect **Extracted preview** (raw/normalized, warnings, confidence, source row ref).
 3. Click **Commit** (document marked committed; transactions are already in ledger for review).
 4. Open **Review** → accept/reject suggested matches (CC bill payment / transfer / duplicate / refund). Note CC bill payment is excluded from spend but both sides preserved.

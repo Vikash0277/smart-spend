@@ -7,8 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "test": "tsx --test src/__tests__/*.test.ts",
-    "seed:sample": "tsx src/generate-sample-data.ts"
+    "test": "tsx --test src/__tests__/*.test.ts"
   },
   "keywords": [],
   "author": "",

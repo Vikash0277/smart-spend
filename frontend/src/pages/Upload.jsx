@@ -20,6 +20,15 @@ import {
 } from '../features/api/apiSlice';
 import { fmtMoney, fmtDocType, fmtShortDate, short, getErrorMessage } from '../utils';
 import { AsyncButton, PageHeader, Card, StatusBadge, AlertBanner, Field, EmptyState } from '../components/ui';
+import axisSampleUrl from '../../../sample-data/Axis_Bank_Statement_Oct-Nov_2026.csv?url';
+import hdfcSampleUrl from '../../../sample-data/HDFC_Bank_Statement_Oct-Nov_2026.pdf?url';
+import iciciSampleUrl from '../../../sample-data/ICICI_Savings_Statement_Oct-Nov_2026.xlsx?url';
+
+const sampleStatements = [
+  { name: 'Axis Bank statement', filename: 'Axis_Bank_Statement_Oct-Nov_2026.csv', format: 'CSV', url: axisSampleUrl },
+  { name: 'HDFC Bank statement', filename: 'HDFC_Bank_Statement_Oct-Nov_2026.pdf', format: 'PDF', url: hdfcSampleUrl },
+  { name: 'ICICI Savings statement', filename: 'ICICI_Savings_Statement_Oct-Nov_2026.xlsx', format: 'Excel', url: iciciSampleUrl },
+];
 
 function docIssues(doc) {
   if (doc.status === 'failed' && doc.error) return short(doc.error, 72);
@@ -94,6 +103,18 @@ export default function UploadPage() {
       }
       return next;
     });
+  };
+
+  const addSampleFile = async (sample) => {
+    try {
+      const response = await fetch(sample.url);
+      if (!response.ok) throw new Error('Could not load this sample file.');
+      const blob = await response.blob();
+      addFiles([new File([blob], sample.filename, { type: blob.type })]);
+      setMsg({ type: 'ok', text: `${sample.name} added. Select Upload & parse when ready.` });
+    } catch (error) {
+      setMsg({ type: 'err', text: getErrorMessage(error) });
+    }
   };
 
   const removeSelectedFile = (idx) => {
@@ -315,6 +336,23 @@ export default function UploadPage() {
               onChange={(e) => addFiles(e.target.files)}
               className="sr-only"
             />
+          </div>
+        </div>
+
+        <div className="mt-4 border-t border-[#ddd7ca] pt-4">
+          <div className="mb-2 text-xs font-semibold text-[var(--text)]">Try a sample statement</div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {sampleStatements.map((sample) => (
+              <div key={sample.filename} className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-white px-3 py-2">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-medium text-[var(--text)]">{sample.name}</div>
+                  <div className="text-[11px] text-[var(--muted)]">{sample.format} sample</div>
+                </div>
+                <AsyncButton onClick={() => addSampleFile(sample)} loadingText="Adding…" className="btn-quiet shrink-0 text-xs text-[var(--brand)]">
+                  Add
+                </AsyncButton>
+              </div>
+            ))}
           </div>
         </div>
 
