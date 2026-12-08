@@ -22,7 +22,8 @@ End-to-end web app that ingests bank/credit-card/payment documents (CSV, Excel, 
 
 - **Frontend**: React + Vite + Tailwind + Recharts + React Router
 - **Backend**: Node.js + Express (TypeScript)
-- **DB (local default)**: SQLite via `better-sqlite3` (zero-config, runnable). **Postgres-ready schema** provided in `backend/schema.postgres.sql` and `docker-compose.yml` for when you add Postgres.
+- **DB**: PostgreSQL (local via `docker-compose.yml`, or hosted on Neon). Schema in `backend/schema.postgres.sql`.
+- **File storage**: local disk in development, Cloudinary in deployed environments.
 - **Parsing**: `csv-parse`, `exceljs`, `pdf-parse` (pdf.js text extraction + heuristic row parser)
 
 ## Project structure
@@ -58,15 +59,17 @@ smart-spend/
 ### Prerequisites
 - Node.js 18+ (tested with Node 24)
 
-### 1) Backend
+### 1) Database + backend
 ```bash
+# from the repo root: start local Postgres
+docker compose up -d
+
 cd backend
 npm install
-# configure env (optional; defaults work)
-# copy .env.example to .env if you want to change ports/paths
+cp .env.example .env   # set DATABASE_URL (local compose or Neon)
 npm run dev
 ```
-Backend runs at `http://localhost:4000` (API under `/api`).
+Backend runs at `http://localhost:4000` (API under `/api`) and requires a running Postgres database (`docker compose` above, or a Neon connection string in `backend/.env`).
 
 ### 2) Frontend
 ```bash
@@ -109,12 +112,56 @@ See [`docs/API.md`](docs/API.md).
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-## Switching to PostgreSQL (later)
+## Deployment & file storage
 
-You said you’ll add Postgres later. For now the app runs on SQLite out of the box.
-- Use `docker-compose.yml` to start Postgres.
-- Apply `backend/schema.postgres.sql` (or port the schema via Prisma migrations).
-- Replace the `better-sqlite3` data layer in `backend/src/db.ts` with a Postgres client/Prisma (the rest of the service/parsing logic is isolated behind the same functions).
+- **Database**: set `DATABASE_URL` (or `DATABASE_URL_POOLED`) to your Postgres/Neon connection string. Tables are created automatically on startup.
+- **Documents**: deployed servers usually have ephemeral disks, so store uploads in Cloudinary. Set these environment variables on your host:
+  ```env
+  STORAGE_DRIVER=cloudinary
+  CLOUDINARY_CLOUD_NAME=your_cloud_name
+  CLOUDINARY_API_KEY=your_api_key
+  CLOUDINARY_API_SECRET=your_api_secret
+  ```
+  (Or use a single `CLOUDINARY_URL=cloudinary://API_KEY:API_SECRET@CLOUD_NAME`.)
+- The backend uploads each statement to Cloudinary, downloads it to a temp file for parsing, and deletes the temp file afterwards. Deleting a document also removes the Cloudinary asset.
+- If Cloudinary credentials are not set, the backend falls back to local disk storage (`UPLOAD_DIR`) for development.
+
+### Render deployment
+
+If you deploy the backend to Render, use these service settings:
+
+- **Root Directory**: `backend`
+- **Build Command**: `npm ci --include=dev && npm run build`
+- **Start Command**: `npm start`
+- **Health Check Path**: `/api/health`
+
+`render.yaml` in the repo root contains the same configuration for Blueprint deploys. Render does **not** install dependencies automatically when a custom build command is set, so `npm ci` must be included in the build command.
+
+Required environment variables: `DATABASE_URL`, `STORAGE_DRIVER=cloudinary`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `CORS_ORIGIN` (your frontend URL).
+
+### Frontend deployment
+
+The frontend defaults to calling the API at `/api` on the same origin. If the backend is on a different domain, set this at build time:
+
+```env
+VITE_API_BASE_URL=https://smartspend-backend.onrender.com/api
+```
+
+See `frontend/.env.example`. Vite environment variables are baked into the bundle during the build, so rebuild/redeploy after changing the value.
+
+Typical static host settings:
+
+- **Root Directory**: `frontend`
+- **Build Command**: `npm ci && npm run build`
+- **Publish Directory**: `dist`
+- If using same-origin `/api`, add a rewrite/proxy from `/api/*` to your backend URL.
+- Add an SPA fallback rewrite from `/*` to `/index.html` for React Router routes.
+
+## Logging
+
+All backend logs are written to stdout/stderr and are visible in the terminal (and in your host's log viewer when deployed). This includes every HTTP request (method, path, status, duration), document upload/processing/commit/delete events, Cloudinary operations, and full error stack traces.
+
+Set `LOG_LEVEL=debug|info|warn|error` to control verbosity (default: `info`).
 
 ## Notes / limitations
 

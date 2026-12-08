@@ -1,16 +1,14 @@
 import fs from 'fs';
-import path from 'path';
 import { db } from './db';
-import { uid, sha256, maskAccount, detectCurrency } from './utils';
+import { uid, sha256 } from './utils';
 import { parseDocument } from './parsers';
 import { normalizeAndStore } from './normalize';
 import { runReconciliation } from './reconciliation';
 import { DocumentRecord } from './types';
+import { deleteStoredFile, getUploadDir, materializeDocument, saveUploadedFile } from './storage';
+import { logger } from './logger';
 
-const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, '..', 'uploads');
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-
-export function getUploadDir() { return UPLOAD_DIR; }
+export { getUploadDir } from './storage';
 
 export async function handleUpload(file: Express.Multer.File, docTypeInput?: string, accountNameInput?: string) {
   const buf = fs.readFileSync(file.path);
@@ -19,19 +17,34 @@ export async function handleUpload(file: Express.Multer.File, docTypeInput?: str
   // idempotent: same file hash => return existing
   const existing = await db.prepare('SELECT * FROM documents WHERE sha256 = ?').get(hash) as DocumentRecord | undefined;
   if (existing) {
+    try { fs.unlinkSync(file.path); } catch {}
+    logger.info('duplicate document upload skipped', { id: existing.id, original_name: file.originalname, sha256: hash });
     return { document: existing, duplicateUpload: true, message: 'This exact file was already uploaded (same SHA-256). Existing document returned; no duplicate records created.' };
   }
 
   const id = uid();
-  const storedName = `${id}${path.extname(file.originalname).toLowerCase()}`;
-  const storagePath = path.join(UPLOAD_DIR, storedName);
-  fs.renameSync(file.path, storagePath);
+  let stored: Awaited<ReturnType<typeof saveUploadedFile>>;
+  try {
+    stored = await saveUploadedFile(file.path, file.originalname, id, buf);
+  } catch (e) {
+    try { fs.unlinkSync(file.path); } catch {}
+    throw e;
+  }
+  logger.info('document stored', {
+    id,
+    original_name: file.originalname,
+    bytes: buf.length,
+    provider: stored.provider,
+    storage_key: stored.storageKey,
+  });
 
   const doc: DocumentRecord = {
     id,
-    filename: storedName,
+    filename: stored.storedName,
     original_name: file.originalname,
-    storage_path: storagePath,
+    storage_path: stored.storagePath,
+    storage_provider: stored.provider,
+    storage_key: stored.storageKey,
     sha256: hash,
     doc_type: (docTypeInput as any) || 'unknown',
     status: 'uploaded',
@@ -44,9 +57,15 @@ export async function handleUpload(file: Express.Multer.File, docTypeInput?: str
     created_at: new Date().toISOString(),
   };
 
-  await db.prepare(`INSERT INTO documents (id, filename, original_name, storage_path, sha256, doc_type, status, parser, account_name, payment_method, currency, error, row_count, created_at)
-    VALUES (@id, @filename, @original_name, @storage_path, @sha256, @doc_type, @status, @parser, @account_name, @payment_method, @currency, @error, @row_count, @created_at)
-    ON CONFLICT (id) DO NOTHING`).run(doc as any);
+  try {
+    await db.prepare(`INSERT INTO documents (id, filename, original_name, storage_path, storage_provider, storage_key, sha256, doc_type, status, parser, account_name, payment_method, currency, error, row_count, created_at)
+      VALUES (@id, @filename, @original_name, @storage_path, @storage_provider, @storage_key, @sha256, @doc_type, @status, @parser, @account_name, @payment_method, @currency, @error, @row_count, @created_at)
+      ON CONFLICT (id) DO NOTHING`).run(doc as any);
+  } catch (e) {
+    // Don't leave an orphaned Cloudinary asset if the DB insert fails.
+    await deleteStoredFile(doc).catch(() => {});
+    throw e;
+  }
 
   // process immediately (async in effect but awaited here; status exposed)
   const result = await processDocument(id);
@@ -58,8 +77,16 @@ export async function processDocument(documentId: string) {
   const doc = await db.prepare('SELECT * FROM documents WHERE id = ?').get(documentId) as DocumentRecord | undefined;
   if (!doc) throw new Error('Document not found');
   await db.prepare(`UPDATE documents SET status='processing', error=NULL WHERE id=?`).run(documentId);
+  logger.info('document processing started', {
+    id: documentId,
+    original_name: doc.original_name,
+    provider: doc.storage_provider,
+  });
+  let cleanup = async () => {};
   try {
-    const parsed = await parseDocument(doc.storage_path, doc.original_name);
+    const materialized = await materializeDocument(doc);
+    cleanup = materialized.cleanup;
+    const parsed = await parseDocument(materialized.filePath, doc.original_name);
 
     // update doc metadata
     const finalType = doc.doc_type === 'unknown' ? parsed.detectedType : doc.doc_type;
@@ -97,6 +124,16 @@ export async function processDocument(documentId: string) {
     // run reconciliation across all docs
     const recon = await runReconciliation();
 
+    logger.info('document processed', {
+      id: documentId,
+      parser: parsed.parser,
+      detected_type: parsed.detectedType,
+      rows: parsed.rows.length,
+      warnings: parsed.warnings.length,
+      transactions_inserted: norm.inserted,
+      transactions_skipped: norm.skipped,
+    });
+
     return {
       parsedRows: parsed.rows.length,
       parser: parsed.parser,
@@ -106,8 +143,11 @@ export async function processDocument(documentId: string) {
       reconciliation: recon,
     };
   } catch (e: any) {
+    logger.error(`document processing failed: ${documentId}`, e);
     await db.prepare(`UPDATE documents SET status='failed', error=? WHERE id=?`).run(e.message || String(e), documentId);
     throw e;
+  } finally {
+    await cleanup();
   }
 }
 

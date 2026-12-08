@@ -48,6 +48,8 @@ export interface DocumentRecord {
   filename: string;
   original_name: string;
   storage_path: string;
+  storage_provider: 'local' | 'cloudinary';
+  storage_key: string | null;
   sha256: string;
   doc_type: DocumentType;
   status: DocStatus;

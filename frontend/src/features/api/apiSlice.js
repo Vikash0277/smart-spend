@@ -1,5 +1,10 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 
+// Defaults to same-origin /api (Vite dev proxy in development).
+// Set VITE_API_BASE_URL for deployments where the backend is on another domain.
+const configuredBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim();
+export const API_BASE_URL = (configuredBaseUrl || '/api').replace(/\/+$/, '');
+
 const clean = (params = {}) => {
   const out = {};
   Object.entries(params).forEach(([k, v]) => {
@@ -10,7 +15,7 @@ const clean = (params = {}) => {
 
 export const apiSlice = createApi({
   reducerPath: 'api',
-  baseQuery: fetchBaseQuery({ baseUrl: '/api' }),
+  baseQuery: fetchBaseQuery({ baseUrl: API_BASE_URL }),
   tagTypes: ['Documents', 'Document', 'Transactions', 'Review', 'Rules', 'Analytics', 'Categories'],
   endpoints: (builder) => ({
     getDocuments: builder.query({
@@ -194,7 +199,7 @@ export const {
 export async function downloadTransactionsCsv(params = {}) {
   const sp = new URLSearchParams();
   Object.entries(clean(params)).forEach(([k, v]) => sp.set(k, v));
-  const res = await fetch(`/api/transactions/export?${sp.toString()}`);
+  const res = await fetch(`${API_BASE_URL}/transactions/export?${sp.toString()}`);
   if (!res.ok) throw new Error('Export failed');
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

@@ -1,7 +1,14 @@
 node_modules/
 dist/
+
+# Environment files: ignore real secrets, but always commit the examples.
 .env
+.env.*
+!.env.example
 backend/.env
+backend/.env.*
+!backend/.env.example
+
 backend/data/
 backend/uploads/
 backend/node_modules/

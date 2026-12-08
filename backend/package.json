@@ -14,8 +14,11 @@
   "author": "",
   "license": "ISC",
   "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
-    "better-sqlite3": "^12.8.0",
+    "cloudinary": "^2.11.0",
     "cors": "^2.8.6",
     "csv-parse": "^6.2.1",
     "dayjs": "^1.11.20",
@@ -24,20 +27,15 @@
     "express": "^5.2.1",
     "multer": "^2.1.1",
     "pdf-parse": "^1.1.1",
-    "pg": "^8.23.1",
-    "uuid": "^13.0.0",
-    "zod": "^4.3.6"
+    "pg": "^8.23.1"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^9.6.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/multer": "^2.1.0",
     "@types/node": "^25.9.2",
     "@types/pdf-parse": "^1.1.5",
     "@types/pg": "^8.23.1",
-    "@types/uuid": "^10.0.0",
-    "prisma": "^8.0.0-rc.40",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
   }

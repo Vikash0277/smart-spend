@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS documents (
   filename TEXT NOT NULL,
   original_name TEXT NOT NULL,
   storage_path TEXT NOT NULL,
+  storage_provider TEXT NOT NULL DEFAULT 'local',
+  storage_key TEXT,
   sha256 TEXT NOT NULL,
   doc_type TEXT NOT NULL DEFAULT 'unknown',
   status TEXT NOT NULL DEFAULT 'uploaded',

@@ -14,10 +14,19 @@ if (!connectionString) {
   throw new Error('DATABASE_URL or DATABASE_URL_POOLED must be set');
 }
 
+function isLocalDatabase(url: string) {
+  try {
+    const host = new URL(url).hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
 export const pool = new Pool({
   connectionString,
-  // Neon uses a valid cert chain; keep TLS but avoid custom CA hassle.
-  ssl: { rejectUnauthorized: true },
+  // Managed Postgres (Neon) uses a valid cert chain; local Docker Postgres has no TLS.
+  ssl: isLocalDatabase(connectionString) ? false : { rejectUnauthorized: true },
 });
 
 type Row = Record<string, any>;
@@ -97,6 +106,8 @@ export async function initDb() {
       filename TEXT NOT NULL,
       original_name TEXT NOT NULL,
       storage_path TEXT NOT NULL,
+      storage_provider TEXT NOT NULL DEFAULT 'local',
+      storage_key TEXT,
       sha256 TEXT NOT NULL,
       doc_type TEXT NOT NULL DEFAULT 'unknown',
       status TEXT NOT NULL DEFAULT 'uploaded',
@@ -193,6 +204,10 @@ export async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+
+    -- Storage migration for databases created before Cloudinary support.
+    ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_provider TEXT NOT NULL DEFAULT 'local';
+    ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_key TEXT;
   `);
 }
 

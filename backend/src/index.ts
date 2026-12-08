@@ -3,14 +3,13 @@ import cors from 'cors';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
-import dotenv from 'dotenv';
 import { initDb, db } from './db';
 import { seedDefaultRules, listRules, learnRuleFromCorrection, DEFAULT_CATEGORIES } from './categorization';
 import { handleUpload, commitDocument, getDocumentWithRows, getUploadDir, processDocument } from './services';
+import { deleteStoredFile } from './storage';
 import { runReconciliation } from './reconciliation';
+import { logger } from './logger';
 import { uid, round2 } from './utils';
-
-dotenv.config();
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
@@ -18,6 +17,21 @@ const CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://localhost:5173';
 
 app.use(cors({ origin: CORS_ORIGIN, credentials: true }));
 app.use(express.json({ limit: '2mb' }));
+
+// HTTP request log: method, path, status and duration for every request.
+app.use((req, res, next) => {
+  const startedAt = Date.now();
+  res.on('finish', () => {
+    logger.info('http', {
+      method: req.method,
+      path: req.originalUrl,
+      status: res.statusCode,
+      duration_ms: Date.now() - startedAt,
+      ip: req.ip,
+    });
+  });
+  next();
+});
 
 const uploadDir = getUploadDir();
 fs.mkdirSync(uploadDir, { recursive: true });
@@ -35,7 +49,7 @@ async function start() {
   await initDb();
   await seedDefaultRules();
   app.listen(PORT, () => {
-    console.log(`SmartSpend backend running on http://localhost:${PORT}`);
+    logger.info(`SmartSpend backend running on http://localhost:${PORT}`);
   });
 }
 
@@ -86,9 +100,16 @@ app.post('/api/documents/upload', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
     const result = await handleUpload(req.file, req.body.doc_type, req.body.account_name);
+    logger.info('document upload complete', {
+      id: result.document?.id,
+      original_name: result.document?.original_name,
+      provider: result.document?.storage_provider,
+      duplicate: result.duplicateUpload,
+      parsed_rows: (result as any).parsedRows,
+    });
     res.json(result);
   } catch (e: any) {
-    console.error('upload error', e);
+    logger.error(`document upload failed: ${req.file?.originalname || 'unknown file'}`, e);
     res.status(500).json({ error: e.message || 'Upload failed' });
   }
 });
@@ -103,8 +124,10 @@ app.post('/api/documents/:id/reprocess', async (req, res) => {
     await db.prepare('DELETE FROM raw_extractions WHERE document_id=?').run(req.params.id);
     const result = await processDocument(req.params.id);
     const fresh = await db.prepare('SELECT * FROM documents WHERE id=?').get(req.params.id);
+    logger.info('document reprocessed', { id: req.params.id, parsed_rows: result.parsedRows });
     res.json({ document: fresh, ...result });
   } catch (e: any) {
+    logger.error(`document reprocess failed: ${req.params.id}`, e);
     res.status(500).json({ error: e.message });
   }
 });
@@ -112,8 +135,10 @@ app.post('/api/documents/:id/reprocess', async (req, res) => {
 app.post('/api/documents/:id/commit', async (req, res) => {
   try {
     const result = await commitDocument(req.params.id);
+    logger.info('document committed', { id: req.params.id, ...result });
     res.json(result);
   } catch (e: any) {
+    logger.error(`document commit failed: ${req.params.id}`, e);
     res.status(400).json({ error: e.message });
   }
 });
@@ -127,7 +152,12 @@ app.delete('/api/documents/:id', async (req, res) => {
     await tx.prepare('DELETE FROM raw_extractions WHERE document_id=?').run(req.params.id);
     await tx.prepare('DELETE FROM documents WHERE id=?').run(req.params.id);
   });
-  try { if (doc.storage_path && fs.existsSync(doc.storage_path)) fs.unlinkSync(doc.storage_path); } catch {}
+  try {
+    await deleteStoredFile(doc);
+  } catch (e: any) {
+    logger.error(`failed to delete stored file for document ${req.params.id}`, e);
+  }
+  logger.info('document deleted', { id: req.params.id, original_name: doc.original_name, provider: doc.storage_provider });
   res.json({ ok: true });
 });
 
@@ -410,9 +440,12 @@ app.get('/api/analytics/summary', async (req, res) => {
 app.get('/api/categories', (_req, res) => res.json(DEFAULT_CATEGORIES));
 
 // global error handler
-app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error(err);
+app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  logger.error(`unhandled request error: ${req.method} ${req.originalUrl}`, err);
   res.status(500).json({ error: err.message || 'Internal server error' });
 });
 
-start().catch((e) => { console.error('Failed to start server', e); process.exit(1); });
+start().catch((e) => {
+  logger.error('failed to start server', e);
+  process.exit(1);
+});
