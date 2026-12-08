@@ -1,11 +1,13 @@
 import { lazy, Suspense } from 'react';
 import { NavLink, Route, Routes, Navigate } from 'react-router-dom';
+import { useSelector } from 'react-redux';
 import {
   LayoutDashboard,
   UploadCloud,
   List,
   CheckSquare,
   SlidersHorizontal,
+  LoaderCircle,
 } from 'lucide-react';
 import { useGetReviewQuery } from './features/api/apiSlice';
 
@@ -99,6 +101,9 @@ function SidebarContent({ reviewCount }) {
 
 export default function App() {
   const { data: reviewData } = useGetReviewQuery();
+  const pendingMutation = useSelector((state) =>
+    Object.values(state.api?.mutations || {}).find((mutation) => mutation?.status === 'pending'),
+  );
   const reviewCount =
     reviewData?.counts
       ? (reviewData.counts.lowConfidence || 0) + (reviewData.counts.possibleMatches || 0) + (reviewData.counts.duplicates || 0)
@@ -106,6 +111,20 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      {pendingMutation && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed left-1/2 top-3 z-50 inline-flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--brand-2)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--text)] shadow-lg"
+        >
+          <LoaderCircle size={15} className="animate-spin text-[var(--brand)]" />
+          {pendingMutation.endpointName === 'uploadDocument' ? 'Uploading and parsing…' :
+            pendingMutation.endpointName === 'reprocessDocument' ? 'Reprocessing statement…' :
+              pendingMutation.endpointName === 'bulkCommitDocuments' || pendingMutation.endpointName === 'commitDocument' ? 'Saving document…' :
+                pendingMutation.endpointName === 'deleteDocument' ? 'Deleting document…' :
+                  'Saving changes…'}
+        </div>
+      )}
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-[228px] flex-col bg-[var(--sidebar)] lg:flex">
         <SidebarContent reviewCount={reviewCount} />
