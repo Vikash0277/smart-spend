@@ -1,6 +1,0 @@
-created_at,order_id,merchant_name,amount,currency,status,type,reference
-2026-03-02 10:15:00,ORD-1001,Swiggy,450.00,INR,SUCCESS,payment,GW-1001
-2026-03-11 18:30:00,ORD-1002,Myntra,3499.00,INR,SUCCESS,payment,GW-1002
-2026-03-13 09:00:00,ORD-1002,Myntra,1599.00,INR,SUCCESS,refund,GW-1003
-2026-03-19 13:45:00,ORD-1003,Swiggy Instamart,620.00,INR,SUCCESS,payment,GW-1004
-2026-03-22 20:10:00,ORD-1004,Netflix,649.00,INR,SUCCESS,payment,GW-1005
