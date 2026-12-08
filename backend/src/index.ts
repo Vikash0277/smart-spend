@@ -18,10 +18,20 @@ const ALLOWED_ORIGINS = (process.env.CORS_ORIGIN || 'http://localhost:5173')
   .map((origin) => origin.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
+// Supports exact origins and * wildcards, e.g. https://my-app-*.vercel.app.
+const ORIGIN_PATTERNS = ALLOWED_ORIGINS.filter((origin) => origin.includes('*')).map((origin) => {
+  const escaped = origin.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^${escaped}$`);
+});
+
+function isAllowedOrigin(origin: string) {
+  return ALLOWED_ORIGINS.includes(origin) || ORIGIN_PATTERNS.some((pattern) => pattern.test(origin));
+}
+
 app.use(cors({
   origin(origin, callback) {
     // Allow requests without an Origin header (curl, health checks, server-to-server).
-    if (!origin || ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+    if (!origin || isAllowedOrigin(origin)) return callback(null, true);
     logger.warn('cors origin blocked', { origin, allowed: ALLOWED_ORIGINS });
     return callback(null, false);
   },

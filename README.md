@@ -137,7 +137,7 @@ If you deploy the backend to Render, use these service settings:
 
 `render.yaml` in the repo root contains the same configuration for Blueprint deploys. Render does **not** install dependencies automatically when a custom build command is set, so `npm ci` must be included in the build command.
 
-Required environment variables: `DATABASE_URL`, `STORAGE_DRIVER=cloudinary`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `CORS_ORIGIN` (comma-separated list of allowed frontend origins, for example `https://my-app.vercel.app,https://my-app-git-main.vercel.app`).
+Required environment variables: `DATABASE_URL`, `STORAGE_DRIVER=cloudinary`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and `CORS_ORIGIN` (comma-separated list of allowed frontend origins, for example `https://my-app.vercel.app,https://my-app-git-main.vercel.app`). Exact origins and `*` wildcards are supported; for Vercel preview deployments use `https://my-app-*.vercel.app`.
 
 ### Frontend deployment
 
