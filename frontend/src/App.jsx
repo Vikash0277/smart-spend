@@ -9,7 +9,6 @@ import {
   Wallet,
   Menu,
   X,
-  ShieldCheck,
 } from 'lucide-react';
 import { useGetReviewQuery } from './features/api/apiSlice';
 
@@ -113,15 +112,7 @@ function SidebarContent({ reviewCount, onNavigate }) {
         ))}
       </nav>
 
-      <div className="mt-6 rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border)] p-3.5 text-xs text-[var(--muted)]">
-        <div className="flex items-center gap-1.5 font-medium text-[var(--text)] mb-1">
-          <ShieldCheck size={14} className="text-[var(--brand)]" />
-          Audit-first ledger
-        </div>
-        <p className="leading-relaxed">
-          Totals count approved, non-excluded transactions only. Transfers and CC bill payments are preserved but excluded from spend.
-        </p>
-      </div>
+
     </>
   );
 }

@@ -7,7 +7,6 @@ import {
   Receipt,
   Clock,
   SlidersHorizontal,
-  Info,
   RotateCcw,
 } from 'lucide-react';
 import { useGetSummaryQuery } from '../features/api/apiSlice';
@@ -83,7 +82,7 @@ export default function Dashboard() {
 
   if (!data) return null;
 
-  const { totals, pending, byCategory, byMonth, byAccount, byMerchant, filters: filterOpts, rules } = data;
+  const { totals, pending, byCategory, byMonth, byAccount, byMerchant, filters: filterOpts } = data;
   const spentCategories = byCategory.filter((c) => c.spent > 0);
 
   return (
@@ -277,20 +276,6 @@ export default function Dashboard() {
             </table>
           </div>
         </Card>
-      </div>
-
-      {/* Calculation Rules */}
-      <div className="bg-[var(--brand-soft)] border border-[var(--brand-2)] rounded-xl p-4 text-sm text-emerald-900">
-        <div className="flex items-center gap-2 font-semibold mb-2">
-          <Info size={16} className="text-[var(--brand)]" />
-          Calculation rules (audit transparency)
-        </div>
-        <ul className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5 text-xs text-emerald-800/90 leading-relaxed">
-          <li><span className="font-semibold">Income:</span> {rules.income}</li>
-          <li><span className="font-semibold">Expenses:</span> {rules.expenses}</li>
-          <li><span className="font-semibold">Excluded:</span> {rules.excluded}</li>
-          <li><span className="font-semibold">Scope:</span> {rules.scope}</li>
-        </ul>
       </div>
     </div>
   );
